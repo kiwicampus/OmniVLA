@@ -23,6 +23,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+import numpy as np
 import torch
 import torch.distributed as dist
 import tqdm
@@ -720,6 +721,7 @@ def train(cfg: Dict[str, Any], config_path: Path, smoke_test: bool, resume_from:
         goal_ahead_frames=dataset_cfg.get("goal_ahead_frames"),
         gps_heading=bool(dataset_cfg.get("gps_heading", False)),
         text_relabel=float(dataset_cfg.get("text_relabel", 0.0)),
+        goal_stop=bool(dataset_cfg.get("goal_stop", False)),
     )
     print(f"Training samples: {len(train_dataset)}")
     effective_batch_size = int(training_cfg["batch_size"]) * max(1, world_size)
@@ -730,21 +732,23 @@ def train(cfg: Dict[str, Any], config_path: Path, smoke_test: bool, resume_from:
         )
 
     turn_boost = float(training_cfg.get("turn_oversample", 0))
-    if turn_boost > 1:
+    uturn_boost = float(training_cfg.get("uturn_oversample", 0))
+    if turn_boost > 1 or uturn_boost > 1:
         if world_size != 1:
-            raise ValueError("`training.turn_oversample` supports a single process only.")
-        sample_weights = turn_sample_weights(
-            resolved_dataset_root / "data",
-            train_dataset._index,
-            NUM_ACTIONS_CHUNK,
-            float(training_cfg.get("turn_rate_threshold", 0.3)),
-            turn_boost,
-        )
-        turning_share = float((sample_weights > 1).mean())
-        print(
-            f"Turn oversampling x{turn_boost:g}: {turning_share:.1%} of frames turn, "
-            f"about {turning_share * turn_boost / (1 + turning_share * (turn_boost - 1)):.1%} of samples drawn"
-        )
+            raise ValueError("`training.turn_oversample` and `uturn_oversample` support a single process only.")
+        sample_weights = np.ones(len(train_dataset))
+        for name, boost, width, rate in (
+            ("Turn", turn_boost, NUM_ACTIONS_CHUNK, float(training_cfg.get("turn_rate_threshold", 0.3))),
+            # Turning 135 degrees within 15 s, the longest goal ahead, so many of these goals lie behind the robot.
+            ("U-turn", uturn_boost, 150, math.radians(135) / 15.0),
+        ):
+            if boost <= 1:
+                continue
+            weights = turn_sample_weights(resolved_dataset_root / "data", train_dataset._index, width, rate, boost)
+            share = float((weights > 1).mean())
+            print(f"{name} oversampling x{boost:g}: {share:.1%} of frames qualify")
+            sample_weights = np.maximum(sample_weights, weights)
+        print(f"Oversampled frames are {float((sample_weights > 1) @ sample_weights / sample_weights.sum()):.1%} of draws")
         sampler = WeightedRandomSampler(torch.as_tensor(sample_weights, dtype=torch.double), len(train_dataset))
     else:
         sampler = DistributedSampler(train_dataset, num_replicas=world_size, rank=device_id, shuffle=True)

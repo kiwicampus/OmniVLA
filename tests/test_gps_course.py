@@ -1,6 +1,6 @@
 import unittest
 
-from omnivla_training.gps_course import course_at, course_heading_deg
+from omnivla_training.gps_course import course_at, course_heading_deg, first_stop
 
 LAT, LON = 4.6, -74.07
 STEP = 0.0001  # about 11 m
@@ -28,6 +28,14 @@ class GpsCourseTests(unittest.TestCase):
         self.assertLess(_gap(course_at(rows, 30, 15), 0), 2)
         self.assertIsNone(course_at(rows, 0, 15))
         self.assertIsNone(course_at([{}, {}], 1, 1))
+
+    def test_first_stop_finds_where_the_robot_halts(self):
+        lats = [LAT + min(i, 20) * 0.00001 for i in range(60)]
+        rows = [{"observation.state.waypoints": [LON, lat]} for lat in lats]
+        self.assertEqual(first_stop(rows, 16, 59, 15), 35)
+        self.assertIsNone(first_stop(rows, 16, 25, 15))
+        rows[40] = {"observation.state.waypoints": [float("nan"), LAT]}
+        self.assertEqual(first_stop(rows, 40, 59, 15), 41)
 
 
 if __name__ == "__main__":

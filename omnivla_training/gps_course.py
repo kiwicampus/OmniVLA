@@ -34,3 +34,15 @@ def course_at(rows, idx: int, back: int, key: str = "observation.state.waypoints
     if past is None or now is None:
         return None
     return course_heading_deg(np.reshape(np.asarray(past, float), -1)[:2], np.reshape(np.asarray(now, float), -1)[:2])
+
+
+def first_stop(rows, start: int, end: int, back: int, key: str = "observation.state.waypoints") -> Optional[int]:
+    """First frame in start..end where the robot moved under 0.5 m over the last `back` frames; None if it kept moving."""
+    for idx in range(start, end + 1):
+        past, now = rows[max(0, idx - back)].get(key), rows[idx].get(key)
+        if past is None or now is None:
+            continue
+        past, now = np.reshape(np.asarray(past, float), -1)[:2], np.reshape(np.asarray(now, float), -1)[:2]
+        if np.isfinite(past).all() and np.isfinite(now).all() and course_heading_deg(past, now) is None:
+            return idx
+    return None

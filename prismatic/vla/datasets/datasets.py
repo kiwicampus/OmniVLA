@@ -19,7 +19,7 @@ from PIL import Image
 from torch.utils.data import Dataset, IterableDataset
 from transformers import PreTrainedTokenizerBase
 
-from omnivla_training.gps_course import course_at
+from omnivla_training.gps_course import course_at, first_stop
 from omnivla_training.text_relabel import label_pools, relabel
 from prismatic.models.backbones.llm.prompting import PromptBuilder
 from prismatic.models.backbones.vision import ImageTransform
@@ -453,6 +453,7 @@ class KiwiBotDatasetComplete(Dataset):
         goal_ahead_frames: Optional[Tuple[int, int]] = None,
         gps_heading: bool = False,
         text_relabel: float = 0.0,
+        goal_stop: bool = False,
     ):
         LeRobotDataset, LeRobotDatasetMetadata = _import_lerobot_dataset_classes()
         self.src_dir = Path(src_dir)
@@ -476,6 +477,8 @@ class KiwiBotDatasetComplete(Dataset):
         self.goal_ahead_frames = None if goal_ahead_frames is None else tuple(int(v) for v in goal_ahead_frames)
         # True: the heading comes from the GPS track over the last COURSE_BACK_FRAMES, not 0.
         self.gps_heading = bool(gps_heading)
+        # True: a stop before the sampled goal becomes the goal, so the model sees goals it reaches.
+        self.goal_stop = bool(goal_stop)
         # Share of samples whose text is replaced by a sentence matching the turn ahead (text_relabel.py).
         self.text_relabel = float(text_relabel)
         self._label_pools = label_pools(self.src_dir) if self.text_relabel > 0 else None
@@ -610,11 +613,14 @@ class KiwiBotDatasetComplete(Dataset):
 
     def _load_episode_steps_at_frames(
         self, episode_index: int, frame_idx: int, goal_idx: Optional[int] = None
-    ) -> Tuple[List[Optional[Dict[str, Any]]], Tuple[float, float]]:
-        """Load only the frames needed for __getitem__(episode_index, frame_idx). Returns list of length L with None for unloaded."""
+    ) -> Tuple[List[Optional[Dict[str, Any]]], Tuple[float, float], int]:
+        """Load only the frames needed for __getitem__(episode_index, frame_idx): steps (None if unloaded), headings, goal frame."""
         L = self._episode_lengths.get(episode_index, 0)
         last_idx = L - 1
         goal_idx = last_idx if goal_idx is None else goal_idx
+        ds = self._build_lerobot_dataset(episode_index)
+        stop_idx = first_stop(ds.hf_dataset, frame_idx + 1, goal_idx, COURSE_BACK_FRAMES) if self.goal_stop else None
+        goal_idx = goal_idx if stop_idx is None else stop_idx
 
         if frame_idx + (NUM_ACTIONS_CHUNK - 1) * self.action_spacing < L:
             effective_spacing = self.action_spacing
@@ -629,11 +635,12 @@ class KiwiBotDatasetComplete(Dataset):
             indices_to_load.add(max(0, frame_idx - self.context_size + offset))
         indices_to_load.add(min(frame_idx + (NUM_ACTIONS_CHUNK - 1) * effective_spacing, last_idx))
 
-        ds = self._build_lerobot_dataset(episode_index)
         headings = (0.0, 0.0)
         if self.gps_heading:
             # Rows come straight from the table, so the past GPS fixes need no video decode.
-            headings = (course_at(ds.hf_dataset, frame_idx, COURSE_BACK_FRAMES), course_at(ds.hf_dataset, goal_idx, COURSE_BACK_FRAMES))
+            now = course_at(ds.hf_dataset, frame_idx, COURSE_BACK_FRAMES)
+            # A stopped robot has no course, so a stop goal keeps the current heading.
+            headings = (now, now if stop_idx is not None else course_at(ds.hf_dataset, goal_idx, COURSE_BACK_FRAMES))
             if None in headings:
                 raise _NoCourse()
         steps = [None] * L  # type: List[Optional[Dict[str, Any]]]
@@ -649,7 +656,7 @@ class KiwiBotDatasetComplete(Dataset):
                 ds.hf_dataset, episode_index, frame_idx, self.text_relabel, self._label_pools,
                 step["language_instruction"] or self.default_language_instruction,
             )
-        return steps, headings
+        return steps, headings, goal_idx
 
     def _build_lerobot_dataset(self, episode_index: int):
         kwargs = {
@@ -693,7 +700,7 @@ class KiwiBotDatasetComplete(Dataset):
             ep_idx, frame_idx = self._index[candidate_idx]
             try:
                 goal_idx = self._goal_idx(ep_idx, frame_idx)
-                steps, headings = self._load_episode_steps_at_frames(ep_idx, frame_idx, goal_idx)
+                steps, headings, goal_idx = self._load_episode_steps_at_frames(ep_idx, frame_idx, goal_idx)
                 break
             except _NoCourse:
                 candidate_idx = self._fallback_index(idx, attempt)
