@@ -48,7 +48,7 @@ if str(ROOT) not in sys.path:
 
 from omnivla_training.checkpoint_utils import CHECKPOINT_COMPLETE_FILE, checkpoint_step
 from omnivla_training.episode_manifest import load_episode_subset
-from omnivla_training.turn_sampling import turn_sample_weights
+from omnivla_training.turn_sampling import goal_behind, turn_sample_weights
 from prismatic.extern.hf.configuration_prismatic import OpenVLAConfig
 from prismatic.extern.hf.modeling_prismatic import OpenVLAForActionPrediction_MMNv1
 from prismatic.extern.hf.processing_prismatic import PrismaticImageProcessor, PrismaticProcessor
@@ -736,18 +736,19 @@ def train(cfg: Dict[str, Any], config_path: Path, smoke_test: bool, resume_from:
     if turn_boost > 1 or uturn_boost > 1:
         if world_size != 1:
             raise ValueError("`training.turn_oversample` and `uturn_oversample` support a single process only.")
+        data_dir = resolved_dataset_root / "data"
         sample_weights = np.ones(len(train_dataset))
-        for name, boost, width, rate in (
-            ("Turn", turn_boost, NUM_ACTIONS_CHUNK, float(training_cfg.get("turn_rate_threshold", 0.3))),
-            # Turning 135 degrees within 15 s, the longest goal ahead, so many of these goals lie behind the robot.
-            ("U-turn", uturn_boost, 150, math.radians(135) / 15.0),
-        ):
-            if boost <= 1:
-                continue
-            weights = turn_sample_weights(resolved_dataset_root / "data", train_dataset._index, width, rate, boost)
-            share = float((weights > 1).mean())
-            print(f"{name} oversampling x{boost:g}: {share:.1%} of frames qualify")
+        if turn_boost > 1:
+            rate = float(training_cfg.get("turn_rate_threshold", 0.3))
+            weights = turn_sample_weights(data_dir, train_dataset._index, NUM_ACTIONS_CHUNK, rate, turn_boost)
+            print(f"Turn oversampling x{turn_boost:g}: {float((weights > 1).mean()):.1%} of frames qualify")
             sample_weights = np.maximum(sample_weights, weights)
+        if uturn_boost > 1:
+            # Same test as the offline goal-check: the GPS point at the longest goal distance lies behind.
+            ahead = int((dataset_cfg.get("goal_ahead_frames") or [0, 150])[1])
+            behind = goal_behind(data_dir, train_dataset._index, ahead)
+            print(f"U-turn oversampling x{uturn_boost:g}: {float(behind.mean()):.1%} of frames have the goal behind")
+            sample_weights = np.maximum(sample_weights, np.where(behind, uturn_boost, 1.0))
         print(f"Oversampled frames are {float((sample_weights > 1) @ sample_weights / sample_weights.sum()):.1%} of draws")
         sampler = WeightedRandomSampler(torch.as_tensor(sample_weights, dtype=torch.double), len(train_dataset))
     else:

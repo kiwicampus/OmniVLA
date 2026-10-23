@@ -5,7 +5,9 @@ import unittest
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from omnivla_training.turn_sampling import turn_sample_weights
+import numpy as np
+
+from omnivla_training.turn_sampling import goal_behind, turn_sample_weights
 
 
 def _write(root: Path, episodes, frames, yaw_rates, fixed_size: bool = False) -> Path:
@@ -52,6 +54,30 @@ class TurnSamplingTests(unittest.TestCase):
             data_dir = _write(Path(tmp), [1, 1], [0, 2], [0.0, 0.0])
             with self.assertRaises(ValueError):
                 turn_sample_weights(data_dir, [(1, 0)], width=2, rate_threshold=0.3, boost=5.0)
+
+    def test_goal_behind_flags_frames_whose_later_point_is_behind(self):
+        # 0.5 m per frame east for 40 frames, then back west; GPS dropout at frame 5.
+        east = np.r_[np.arange(40) * 0.5, 19.5 - np.arange(1, 41) * 0.5]
+        fixes = [[-74.0 + e / (111_320 * np.cos(np.radians(4.0))), 4.0] for e in east]
+        fixes[5] = None
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp) / "data" / "chunk-000"
+            data_dir.mkdir(parents=True)
+            pq.write_table(
+                pa.table(
+                    {
+                        "episode_index": [7] * 80,
+                        "frame_index": list(range(80)),
+                        "observation.state.waypoints": pa.array(fixes, type=pa.list_(pa.float64())),
+                    }
+                ),
+                data_dir / "file-000.parquet",
+            )
+            behind = goal_behind(Path(tmp) / "data", [(7, f) for f in range(80)], ahead=30, back=5)
+        self.assertFalse(behind[:6].any())  # standing start, then the dropout
+        self.assertFalse(behind[6:15].any())  # 30 frames on is still further east
+        self.assertTrue(behind[30:39].all())  # the turn back west is ahead
+        self.assertFalse(behind[50:].any())  # heading west, the point ahead is ahead
 
 
 if __name__ == "__main__":
