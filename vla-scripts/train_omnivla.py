@@ -47,7 +47,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from omnivla_training.checkpoint_utils import CHECKPOINT_COMPLETE_FILE, checkpoint_step
-from omnivla_training.episode_manifest import load_episode_subset
+from omnivla_training.episode_manifest import drop_holdout, load_episode_subset
 from omnivla_training.turn_sampling import goal_behind, turn_sample_weights
 from prismatic.extern.hf.configuration_prismatic import OpenVLAConfig
 from prismatic.extern.hf.modeling_prismatic import OpenVLAForActionPrediction_MMNv1
@@ -591,6 +591,14 @@ def train(cfg: Dict[str, Any], config_path: Path, smoke_test: bool, resume_from:
 
     resolved_dataset_root = resolve_dataset_root(dataset_cfg, config_path)
     train_episodes, val_episodes = split_episodes(dataset_cfg, config_path)
+    holdout_file = resolve_local_path(dataset_cfg.get("holdout_file"), config_path)
+    if holdout_file:
+        # Held-out test drives never reach training, whatever split above ran.
+        val_episodes = load_episode_subset(holdout_file)
+        if train_episodes is None:
+            total = json.loads((resolved_dataset_root / "meta" / "info.json").read_text())["total_episodes"]
+            train_episodes = list(range(total))
+        train_episodes = drop_holdout(train_episodes, val_episodes)
 
     run_root = resolve_local_path(checkpoint_cfg["run_root_dir"], config_path)
     run_id = build_run_id(cfg, dataset_cfg)
@@ -722,6 +730,7 @@ def train(cfg: Dict[str, Any], config_path: Path, smoke_test: bool, resume_from:
         gps_heading=bool(dataset_cfg.get("gps_heading", False)),
         text_relabel=float(dataset_cfg.get("text_relabel", 0.0)),
         goal_stop=bool(dataset_cfg.get("goal_stop", False)),
+        modality_mix=bool(dataset_cfg.get("modality_mix", False)),
     )
     print(f"Training samples: {len(train_dataset)}")
     effective_batch_size = int(training_cfg["batch_size"]) * max(1, world_size)

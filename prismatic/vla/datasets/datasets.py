@@ -20,6 +20,7 @@ from torch.utils.data import Dataset, IterableDataset
 from transformers import PreTrainedTokenizerBase
 
 from omnivla_training.gps_course import course_at, first_stop
+from omnivla_training.modality_mix import NO_TEXT, pick_modality
 from omnivla_training.text_relabel import label_pools, relabel
 from prismatic.models.backbones.llm.prompting import PromptBuilder
 from prismatic.models.backbones.vision import ImageTransform
@@ -454,6 +455,7 @@ class KiwiBotDatasetComplete(Dataset):
         gps_heading: bool = False,
         text_relabel: float = 0.0,
         goal_stop: bool = False,
+        modality_mix: bool = False,
     ):
         LeRobotDataset, LeRobotDatasetMetadata = _import_lerobot_dataset_classes()
         self.src_dir = Path(src_dir)
@@ -479,6 +481,10 @@ class KiwiBotDatasetComplete(Dataset):
         self.gps_heading = bool(gps_heading)
         # True: a stop before the sampled goal becomes the goal, so the model sees goals it reaches.
         self.goal_stop = bool(goal_stop)
+        # True: each sample gets one random goal modality (pose, image, text or a mix), as in the paper.
+        self.modality_mix = bool(modality_mix)
+        if self.modality_mix:
+            print("[KiwiBot] Modality mix on: modes 4, 5, 6 (goal within 20 m), 7 and 8")
         # Share of samples whose text is replaced by a sentence matching the turn ahead (text_relabel.py).
         self.text_relabel = float(text_relabel)
         self._label_pools = label_pools(self.src_dir) if self.text_relabel > 0 else None
@@ -692,6 +698,19 @@ class KiwiBotDatasetComplete(Dataset):
             return (idx + 1) % len(self._index)
         return random.randrange(len(self._index))
 
+    def _prompt(self, lang: str, action_chunk_string: str, action_chunk_len: int) -> Tuple[torch.Tensor, torch.Tensor]:
+        """Tokenized prompt and labels; NO_TEXT is used verbatim, like the upstream loaders."""
+        question = lang if lang == NO_TEXT else f"What action should the robot take to {lang}?"
+        prompt_builder = self.prompt_builder_fn("openvla")
+        prompt_builder.add_turn("human", question)
+        prompt_builder.add_turn("gpt", action_chunk_string)
+        input_ids = torch.tensor(self.base_tokenizer(prompt_builder.get_prompt(), add_special_tokens=True).input_ids)
+        labels = input_ids.clone()
+        labels[: -(action_chunk_len + 1)] = IGNORE_INDEX
+        if not self.predict_stop_token:
+            labels[-1] = IGNORE_INDEX
+        return input_ids, labels
+
     def __getitem__(self, idx: int) -> Dict[str, Any]:
         last_exc: Optional[Exception] = None
         candidate_idx = idx
@@ -769,20 +788,6 @@ class KiwiBotDatasetComplete(Dataset):
         action_chunk_string = current_action_string + future_actions_string
         action_chunk_len = len(action_chunk_string)
 
-        prompt_builder = self.prompt_builder_fn("openvla")
-        conversation = [
-            {"from": "human", "value": f"What action should the robot take to {lang}?"},
-            {"from": "gpt", "value": action_chunk_string},
-        ]
-        for turn in conversation:
-            prompt_builder.add_turn(turn["from"], turn["value"])
-
-        input_ids = torch.tensor(self.base_tokenizer(prompt_builder.get_prompt(), add_special_tokens=True).input_ids)
-        labels = input_ids.clone()
-        labels[: -(action_chunk_len + 1)] = IGNORE_INDEX
-        if not self.predict_stop_token:
-            labels[-1] = IGNORE_INDEX
-
         # For MBRA
         image_obs_list = []
         for offset in range(self.context_size + 1):
@@ -830,6 +835,16 @@ class KiwiBotDatasetComplete(Dataset):
             goal_pose = np.zeros((4,), dtype=np.float32)
             obj_pose_norm = np.zeros((2,), dtype=np.float32)
 
+        if self.modality_mix:
+            has_pose = modality_id == self.modality_id_with_pose
+            goal_dist_m = float(np.hypot(*goal_pose[:2])) * self.metric_waypoint_spacing
+            modality_id, uses_text = pick_modality(random, has_pose, goal_dist_m)
+            if not uses_text:
+                lang = NO_TEXT
+        input_ids, labels = self._prompt(lang, action_chunk_string, action_chunk_len)
+        # The eval scores modes without text on this prompt, as the paper trains them.
+        input_ids_no_text, labels_no_text = self._prompt(NO_TEXT, action_chunk_string, action_chunk_len)
+
         # Temporal distance: number of steps from current to goal frame
         temp_dist = np.array(float(max(0, goal_idx - frame_idx)), dtype=np.float32)
 
@@ -838,6 +853,8 @@ class KiwiBotDatasetComplete(Dataset):
             pixel_values_goal=pixel_values_goal,
             input_ids=input_ids,
             labels=labels,
+            input_ids_no_text=input_ids_no_text,
+            labels_no_text=labels_no_text,
             dataset_name=dataset_name,
             episode_index=ep_idx,
             modality_id=modality_id,
