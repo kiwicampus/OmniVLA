@@ -19,6 +19,9 @@ from PIL import Image
 from torch.utils.data import Dataset, IterableDataset
 from transformers import PreTrainedTokenizerBase
 
+from omnivla_training.gps_course import course_at, first_stop
+from omnivla_training.modality_mix import NO_TEXT, pick_modality
+from omnivla_training.text_relabel import label_pools, relabel
 from prismatic.models.backbones.llm.prompting import PromptBuilder
 from prismatic.models.backbones.vision import ImageTransform
 from prismatic.util.data_utils import tree_map
@@ -410,6 +413,13 @@ def _get_primary_image_from_observation(observation: Dict[str, Any]) -> np.ndarr
         raise ValueError(f"Expected image shape (H, W, C), got {out.shape}")
     return out
 
+COURSE_BACK_FRAMES = 15  # 1.5 s at 10 Hz
+
+
+class _NoCourse(Exception):
+    """The robot was too still, or a GPS fix was missing, to tell its heading."""
+
+
 class KiwiBotDatasetComplete(Dataset):
     """
     Map-style Dataset that loads LeRobot-format data and returns the same structure as Dummy_Dataset
@@ -441,6 +451,11 @@ class KiwiBotDatasetComplete(Dataset):
         video_backend: str = "pyav",
         tolerance_s: Optional[float] = None,
         max_decode_retries: int = 8,
+        goal_ahead_frames: Optional[Tuple[int, int]] = None,
+        gps_heading: bool = False,
+        text_relabel: float = 0.0,
+        goal_stop: bool = False,
+        modality_mix: bool = False,
     ):
         LeRobotDataset, LeRobotDatasetMetadata = _import_lerobot_dataset_classes()
         self.src_dir = Path(src_dir)
@@ -460,6 +475,21 @@ class KiwiBotDatasetComplete(Dataset):
         self.modality_id_with_pose = int(modality_id_with_pose)
         self.modality_id_without_pose = int(modality_id_without_pose)
         self.video_backend = video_backend
+        # (min, max) frames ahead for the goal image and GPS goal; None keeps the last frame.
+        self.goal_ahead_frames = None if goal_ahead_frames is None else tuple(int(v) for v in goal_ahead_frames)
+        # True: the heading comes from the GPS track over the last COURSE_BACK_FRAMES, not 0.
+        self.gps_heading = bool(gps_heading)
+        # True: a stop before the sampled goal becomes the goal, so the model sees goals it reaches.
+        self.goal_stop = bool(goal_stop)
+        # True: each sample gets one random goal modality (pose, image, text or a mix), as in the paper.
+        self.modality_mix = bool(modality_mix)
+        if self.modality_mix:
+            print("[KiwiBot] Modality mix on: modes 4, 5, 6 (goal within 20 m), 7 and 8")
+        # Share of samples whose text is replaced by a sentence matching the turn ahead (text_relabel.py).
+        self.text_relabel = float(text_relabel)
+        self._label_pools = label_pools(self.src_dir) if self.text_relabel > 0 else None
+        if self._label_pools:
+            print(f"[KiwiBot] Per-frame text on {self.text_relabel:.0%} of samples, sentences: {self._label_pools}")
         self.tolerance_s = None if tolerance_s is None else float(tolerance_s)
         self.max_decode_retries = max(1, int(max_decode_retries))
         self._LeRobotDataset = LeRobotDataset 
@@ -579,12 +609,24 @@ class KiwiBotDatasetComplete(Dataset):
         steps_with_idx.sort(key=lambda x: x[0])
         return [s for _, s in steps_with_idx]
 
+    def _goal_idx(self, episode_index: int, frame_idx: int) -> int:
+        """Goal frame: the episode's last frame, or a fixed pseudo-random distance ahead of frame_idx."""
+        last_idx = self._episode_lengths[episode_index] - 1
+        if self.goal_ahead_frames is None:
+            return last_idx
+        ahead = random.Random(episode_index * 1_000_003 + frame_idx).randint(*self.goal_ahead_frames)
+        return min(frame_idx + ahead, last_idx)
+
     def _load_episode_steps_at_frames(
-        self, episode_index: int, frame_idx: int
-    ) -> List[Optional[Dict[str, Any]]]:
-        """Load only the frames needed for __getitem__(episode_index, frame_idx). Returns list of length L with None for unloaded."""
+        self, episode_index: int, frame_idx: int, goal_idx: Optional[int] = None
+    ) -> Tuple[List[Optional[Dict[str, Any]]], Tuple[float, float], int]:
+        """Load only the frames needed for __getitem__(episode_index, frame_idx): steps (None if unloaded), headings, goal frame."""
         L = self._episode_lengths.get(episode_index, 0)
         last_idx = L - 1
+        goal_idx = last_idx if goal_idx is None else goal_idx
+        ds = self._build_lerobot_dataset(episode_index)
+        stop_idx = first_stop(ds.hf_dataset, frame_idx + 1, goal_idx, COURSE_BACK_FRAMES) if self.goal_stop else None
+        goal_idx = goal_idx if stop_idx is None else stop_idx
 
         if frame_idx + (NUM_ACTIONS_CHUNK - 1) * self.action_spacing < L:
             effective_spacing = self.action_spacing
@@ -592,14 +634,21 @@ class KiwiBotDatasetComplete(Dataset):
             effective_spacing = 1
         indices_to_load = set()
         indices_to_load.add(frame_idx)
-        indices_to_load.add(last_idx)
+        indices_to_load.add(goal_idx)
         for k in range(NUM_ACTIONS_CHUNK):
             indices_to_load.add(min(frame_idx + k * effective_spacing, last_idx))
         for offset in range(self.context_size + 1): #For MBRA
             indices_to_load.add(max(0, frame_idx - self.context_size + offset))
         indices_to_load.add(min(frame_idx + (NUM_ACTIONS_CHUNK - 1) * effective_spacing, last_idx))
 
-        ds = self._build_lerobot_dataset(episode_index)
+        headings = (0.0, 0.0)
+        if self.gps_heading:
+            # Rows come straight from the table, so the past GPS fixes need no video decode.
+            now = course_at(ds.hf_dataset, frame_idx, COURSE_BACK_FRAMES)
+            # A stopped robot has no course, so a stop goal keeps the current heading.
+            headings = (now, now if stop_idx is not None else course_at(ds.hf_dataset, goal_idx, COURSE_BACK_FRAMES))
+            if None in headings:
+                raise _NoCourse()
         steps = [None] * L  # type: List[Optional[Dict[str, Any]]]
         for fi in sorted(indices_to_load):
             if fi >= L:
@@ -607,7 +656,13 @@ class KiwiBotDatasetComplete(Dataset):
             data_item = ds[fi]
             obs, action, lang = _parse_lerobot_step(data_item, action_key=self.action_key)
             steps[fi] = {"observation": obs, "action": action, "language_instruction": lang}
-        return steps
+        if self._label_pools:
+            step = steps[frame_idx]
+            step["language_instruction"] = relabel(
+                ds.hf_dataset, episode_index, frame_idx, self.text_relabel, self._label_pools,
+                step["language_instruction"] or self.default_language_instruction,
+            )
+        return steps, headings, goal_idx
 
     def _build_lerobot_dataset(self, episode_index: int):
         kwargs = {
@@ -643,6 +698,19 @@ class KiwiBotDatasetComplete(Dataset):
             return (idx + 1) % len(self._index)
         return random.randrange(len(self._index))
 
+    def _prompt(self, lang: str, action_chunk_string: str, action_chunk_len: int) -> Tuple[torch.Tensor, torch.Tensor]:
+        """Tokenized prompt and labels; NO_TEXT is used verbatim, like the upstream loaders."""
+        question = lang if lang == NO_TEXT else f"What action should the robot take to {lang}?"
+        prompt_builder = self.prompt_builder_fn("openvla")
+        prompt_builder.add_turn("human", question)
+        prompt_builder.add_turn("gpt", action_chunk_string)
+        input_ids = torch.tensor(self.base_tokenizer(prompt_builder.get_prompt(), add_special_tokens=True).input_ids)
+        labels = input_ids.clone()
+        labels[: -(action_chunk_len + 1)] = IGNORE_INDEX
+        if not self.predict_stop_token:
+            labels[-1] = IGNORE_INDEX
+        return input_ids, labels
+
     def __getitem__(self, idx: int) -> Dict[str, Any]:
         last_exc: Optional[Exception] = None
         candidate_idx = idx
@@ -650,8 +718,11 @@ class KiwiBotDatasetComplete(Dataset):
         for attempt in range(self.max_decode_retries):
             ep_idx, frame_idx = self._index[candidate_idx]
             try:
-                steps = self._load_episode_steps_at_frames(ep_idx, frame_idx)
+                goal_idx = self._goal_idx(ep_idx, frame_idx)
+                steps, headings, goal_idx = self._load_episode_steps_at_frames(ep_idx, frame_idx, goal_idx)
                 break
+            except _NoCourse:
+                candidate_idx = self._fallback_index(idx, attempt)
             except Exception as exc:
                 if not self._is_skippable_decode_error(exc):
                     raise
@@ -678,8 +749,7 @@ class KiwiBotDatasetComplete(Dataset):
 
 
         # Goal image = last frame of episode (goal-conditioned)
-        last_idx = len(steps) - 1
-        goal_step = steps[last_idx]
+        goal_step = steps[goal_idx]
         if goal_step is None:
             raise RuntimeError(f"Episodio {ep_idx}: no se cargó el frame objetivo final.")
         image_goal = _get_primary_image_from_observation(goal_step["observation"])
@@ -718,20 +788,6 @@ class KiwiBotDatasetComplete(Dataset):
         action_chunk_string = current_action_string + future_actions_string
         action_chunk_len = len(action_chunk_string)
 
-        prompt_builder = self.prompt_builder_fn("openvla")
-        conversation = [
-            {"from": "human", "value": f"What action should the robot take to {lang}?"},
-            {"from": "gpt", "value": action_chunk_string},
-        ]
-        for turn in conversation:
-            prompt_builder.add_turn(turn["from"], turn["value"])
-
-        input_ids = torch.tensor(self.base_tokenizer(prompt_builder.get_prompt(), add_special_tokens=True).input_ids)
-        labels = input_ids.clone()
-        labels[: -(action_chunk_len + 1)] = IGNORE_INDEX
-        if not self.predict_stop_token:
-            labels[-1] = IGNORE_INDEX
-
         # For MBRA
         image_obs_list = []
         for offset in range(self.context_size + 1):
@@ -768,8 +824,8 @@ class KiwiBotDatasetComplete(Dataset):
                 goal_lon, goal_lat = float(goal_flat[0]), float(goal_flat[1])
                 goal_pose, obj_pose_norm = self._goal_pose_from_waypoints(
                     current_lon, current_lat, goal_lon, goal_lat,
-                    current_compass_deg=0.0,
-                    goal_compass_deg=0.0,
+                    current_compass_deg=headings[0],
+                    goal_compass_deg=headings[1],
                 )
                 modality_id = self.modality_id_with_pose
             else:
@@ -779,15 +835,28 @@ class KiwiBotDatasetComplete(Dataset):
             goal_pose = np.zeros((4,), dtype=np.float32)
             obj_pose_norm = np.zeros((2,), dtype=np.float32)
 
+        if self.modality_mix:
+            has_pose = modality_id == self.modality_id_with_pose
+            goal_dist_m = float(np.hypot(*goal_pose[:2])) * self.metric_waypoint_spacing
+            modality_id, uses_text = pick_modality(random, has_pose, goal_dist_m)
+            if not uses_text:
+                lang = NO_TEXT
+        input_ids, labels = self._prompt(lang, action_chunk_string, action_chunk_len)
+        # The eval scores modes without text on this prompt, as the paper trains them.
+        input_ids_no_text, labels_no_text = self._prompt(NO_TEXT, action_chunk_string, action_chunk_len)
+
         # Temporal distance: number of steps from current to goal frame
-        temp_dist = np.array(float(max(0, last_idx - frame_idx)), dtype=np.float32)
+        temp_dist = np.array(float(max(0, goal_idx - frame_idx)), dtype=np.float32)
 
         return dict(
             pixel_values=pixel_values_current,
             pixel_values_goal=pixel_values_goal,
             input_ids=input_ids,
             labels=labels,
+            input_ids_no_text=input_ids_no_text,
+            labels_no_text=labels_no_text,
             dataset_name=dataset_name,
+            episode_index=ep_idx,
             modality_id=modality_id,
             actions=actions.astype(np.float32),
             action_select_mask=action_select_mask,

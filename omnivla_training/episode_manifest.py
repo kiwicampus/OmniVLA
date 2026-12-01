@@ -31,7 +31,9 @@ def expand_episode_ranges(ranges: Iterable[Iterable[int]]) -> list[int]:
     for raw_range in ranges:
         values = list(raw_range)
         if len(values) != 2:
-            raise ValueError(f"Episode ranges must have exactly two values, got {values!r}")
+            raise ValueError(
+                f"Episode ranges must have exactly two values, got {values!r}"
+            )
         start, end = int(values[0]), int(values[1])
         if end < start:
             raise ValueError(f"Invalid episode range [{start}, {end}]")
@@ -51,6 +53,15 @@ def dump_structured_file(path: Path, payload: dict[str, Any]) -> None:
         path.write_text(yaml.safe_dump(payload, sort_keys=False), encoding="utf-8")
     else:
         path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+
+
+def drop_holdout(episodes: list[int], holdout: list[int]) -> list[int]:
+    """Episodes minus the held-out ones; fails if nothing is left to train on."""
+    held = set(holdout)
+    kept = [ep for ep in episodes if ep not in held]
+    if not kept:
+        raise ValueError("Every episode is held out; nothing left to train on.")
+    return kept
 
 
 def load_episode_subset(path: Path) -> list[int]:
