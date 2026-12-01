@@ -19,7 +19,7 @@ from PIL import Image
 from torch.utils.data import Dataset, IterableDataset
 from transformers import PreTrainedTokenizerBase
 
-from omnivla_training.gps_course import course_at, first_stop
+from omnivla_training.gps_course import course_at, first_stop, odom_heading_at
 from omnivla_training.modality_mix import NO_TEXT, pick_modality
 from omnivla_training.text_relabel import label_pools, relabel
 from prismatic.models.backbones.llm.prompting import PromptBuilder
@@ -453,6 +453,7 @@ class KiwiBotDatasetComplete(Dataset):
         max_decode_retries: int = 8,
         goal_ahead_frames: Optional[Tuple[int, int]] = None,
         gps_heading: bool = False,
+        odom_heading: bool = False,
         text_relabel: float = 0.0,
         goal_stop: bool = False,
         modality_mix: bool = False,
@@ -479,6 +480,8 @@ class KiwiBotDatasetComplete(Dataset):
         self.goal_ahead_frames = None if goal_ahead_frames is None else tuple(int(v) for v in goal_ahead_frames)
         # True: the heading comes from the GPS track over the last COURSE_BACK_FRAMES, not 0.
         self.gps_heading = bool(gps_heading)
+        # True: the heading is the recorded /odometry/global yaw column; takes precedence over gps_heading.
+        self.odom_heading = bool(odom_heading)
         # True: a stop before the sampled goal becomes the goal, so the model sees goals it reaches.
         self.goal_stop = bool(goal_stop)
         # True: each sample gets one random goal modality (pose, image, text or a mix), as in the paper.
@@ -642,7 +645,11 @@ class KiwiBotDatasetComplete(Dataset):
         indices_to_load.add(min(frame_idx + (NUM_ACTIONS_CHUNK - 1) * effective_spacing, last_idx))
 
         headings = (0.0, 0.0)
-        if self.gps_heading:
+        if self.odom_heading:
+            headings = (odom_heading_at(ds.hf_dataset, frame_idx), odom_heading_at(ds.hf_dataset, goal_idx))
+            if None in headings:
+                raise _NoCourse()
+        elif self.gps_heading:
             # Rows come straight from the table, so the past GPS fixes need no video decode.
             now = course_at(ds.hf_dataset, frame_idx, COURSE_BACK_FRAMES)
             # A stopped robot has no course, so a stop goal keeps the current heading.

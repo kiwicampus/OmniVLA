@@ -36,6 +36,17 @@ def course_at(rows, idx: int, back: int, key: str = "observation.state.waypoints
     return course_heading_deg(np.reshape(np.asarray(past, float), -1)[:2], np.reshape(np.asarray(now, float), -1)[:2])
 
 
+def odom_heading_at(rows, idx: int, key: str = "observation.state.heading") -> Optional[float]:
+    """Recorded /odometry/global yaw (radians, 0 = east, counter clockwise) at `idx` as a compass bearing; None if missing."""
+    value = rows[idx].get(key)
+    if value is None:
+        return None
+    yaw = np.reshape(np.asarray(value, float), -1)
+    if yaw.size == 0 or not np.isfinite(yaw[0]):
+        return None
+    return (90.0 - math.degrees(yaw[0])) % 360.0
+
+
 def first_stop(rows, start: int, end: int, back: int, key: str = "observation.state.waypoints") -> Optional[int]:
     """First frame in start..end where the robot moved under 0.5 m over the last `back` frames; None if it kept moving."""
     for idx in range(start, end + 1):

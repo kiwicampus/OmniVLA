@@ -728,6 +728,7 @@ def train(cfg: Dict[str, Any], config_path: Path, smoke_test: bool, resume_from:
         max_decode_retries=int(dataset_cfg.get("max_decode_retries", 8)),
         goal_ahead_frames=dataset_cfg.get("goal_ahead_frames"),
         gps_heading=bool(dataset_cfg.get("gps_heading", False)),
+        odom_heading=bool(dataset_cfg.get("odom_heading", False)),
         text_relabel=float(dataset_cfg.get("text_relabel", 0.0)),
         goal_stop=bool(dataset_cfg.get("goal_stop", False)),
         modality_mix=bool(dataset_cfg.get("modality_mix", False)),
