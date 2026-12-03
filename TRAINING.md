@@ -1,18 +1,18 @@
-# Entrenamiento OmniVLA
+# OmniVLA Training
 
-Esta es la unica ruta soportada de entrenamiento en este repo. La idea es que local y Vertex AI usen el mismo trainer y el mismo YAML:
+This is the only supported training path in this repo. Local runs and Vertex AI use the same trainer and the same YAML:
 
-- `vla-scripts/train_omnivla.py`: ejecuta el fine-tuning.
-- `config_nav/train_omnivla.yaml`: define dataset, modelo, optimizacion, checkpoints y logging.
-- `scripts/omnivla_training.sh`: unico helper local con subcomandos `setup`, `check`, `doctor`, `inspect`, `smoke` y `train`.
-- `vla-scripts/inspect_training_dataset.py`: construye el dataset desde el mismo YAML y muestra un sample.
-- `omnivla_training/vertex/submit_training_job.py`: sube el YAML y lanza el mismo trainer dentro del contenedor de Vertex.
+- `vla-scripts/train_omnivla.py`: runs the fine-tuning.
+- `config_nav/train_omnivla.yaml`: defines dataset, model, optimization, checkpoints and logging.
+- `scripts/omnivla_training.sh`: the single local helper, with subcommands `setup`, `check`, `doctor`, `inspect`, `smoke` and `train`.
+- `vla-scripts/inspect_training_dataset.py`: builds the dataset from the same YAML and prints one sample.
+- `omnivla_training/vertex/submit_training_job.py`: uploads the YAML and launches the same trainer inside the Vertex container.
 
-Los scripts antiguos `vla-scripts/train_omnivla_dataset.py`, `vla-scripts/train_omnivla_single_dataset.py` y los configs MBRA/multi-dataset fueron eliminados para que no haya dos maneras incompatibles de entrenar.
+The upstream scripts `vla-scripts/train_omnivla_dataset.py`, `vla-scripts/train_omnivla_single_dataset.py` and the MBRA/multi-dataset configs are removed, so there is only one way to train.
 
-## Setup rapido
+## Quick setup
 
-En una maquina nueva sin conda, instala Miniconda primero:
+On a fresh machine without conda, install Miniconda first:
 
 ```bash
 curl -fsSL https://repo.anaconda.com/miniconda/Miniconda3-latest-Linux-x86_64.sh -o /tmp/miniconda.sh
@@ -20,15 +20,15 @@ bash /tmp/miniconda.sh -b -p ~/miniconda3
 export PATH="$HOME/miniconda3/bin:$PATH"
 ```
 
-En versiones recientes de conda (26+) hay que aceptar los Terms of Service antes
-de crear envs por primera vez:
+Recent conda versions (26+) require accepting the Terms of Service before creating
+an environment for the first time:
 
 ```bash
 conda tos accept --override-channels --channel https://repo.anaconda.com/pkgs/main
 conda tos accept --override-channels --channel https://repo.anaconda.com/pkgs/r
 ```
 
-Luego:
+Then:
 
 ```bash
 bash scripts/omnivla_training.sh setup
@@ -36,8 +36,13 @@ conda activate omnivla
 bash scripts/omnivla_training.sh doctor
 ```
 
-El setup instala PyTorch 2.7.0 con CUDA 12.8 por defecto, para soportar GPUs
-Blackwell/RTX 50 como la RTX 5090. Para un entorno legacy con CUDA 12.1:
+`setup` creates (or reuses) the conda env `omnivla` with Python 3.10, installs the
+PyTorch CUDA wheels, installs this repo as an editable package (`pip install -e .`)
+and installs `lerobot==0.4.3` with `--no-deps`. Override the defaults with
+`ENV_NAME`, `PYTHON_VERSION` and `LEROBOT_VERSION`.
+
+By default it installs PyTorch 2.7.0 with CUDA 12.8, which supports Blackwell/RTX 50
+GPUs such as the RTX 5090. For older GPUs or drivers, pin a legacy CUDA 12.1 build:
 
 ```bash
 TORCH_VERSION=2.2.0 \
@@ -47,7 +52,7 @@ TORCH_INDEX_URL=https://download.pytorch.org/whl/cu121 \
 bash scripts/omnivla_training.sh setup
 ```
 
-El helper unico reemplaza los wrappers sueltos:
+The other helper subcommands:
 
 ```bash
 bash scripts/omnivla_training.sh check
@@ -56,46 +61,46 @@ bash scripts/omnivla_training.sh smoke
 bash scripts/omnivla_training.sh train
 ```
 
-## Ruta local en 6 pasos
+## Local path in 6 steps
 
-1. Crea el entorno (si no tienes conda, instala Miniconda primero; ver
-   "Setup rapido" mas arriba):
+1. Create the environment (install Miniconda first if needed; see
+   "Quick setup" above):
 
 ```bash
 bash scripts/omnivla_training.sh setup
 conda activate omnivla
 ```
 
-2. Edita `config_nav/train_omnivla.yaml`. Para un dataset nuevo cambia solo
-   `dataset.name`, `dataset.root` o `dataset.repo_id`, y `dataset.action_key`.
+2. Edit `config_nav/train_omnivla.yaml`. For a new dataset, change only
+   `dataset.name`, `dataset.root` or `dataset.repo_id`, and `dataset.action_key`.
 
-3. Valida la maquina:
+3. Check the machine:
 
 ```bash
 bash scripts/omnivla_training.sh doctor
 ```
 
-4. Inspecciona un sample real:
+4. Inspect a real sample:
 
 ```bash
 bash scripts/omnivla_training.sh inspect
 ```
 
-5. Corre un paso de entrenamiento:
+5. Run one training step:
 
 ```bash
 bash scripts/omnivla_training.sh smoke
 ```
 
-6. Lanza el run:
+6. Launch the run:
 
 ```bash
 bash scripts/omnivla_training.sh train
 ```
 
-## Ruta Vertex en 6 pasos
+## Vertex path in 6 steps
 
-1. Crea un entorno solo para enviar jobs:
+1. Create an environment used only to submit jobs:
 
 ```bash
 conda create -n omnivla-vertex-submit python=3.10 -y
@@ -103,7 +108,7 @@ conda activate omnivla-vertex-submit
 pip install -r omnivla_training/requirements_vertex_submit.txt
 ```
 
-2. Autentica Google Cloud:
+2. Authenticate with Google Cloud:
 
 ```bash
 gcloud auth login
@@ -111,7 +116,7 @@ gcloud auth application-default login
 gcloud config set project <GCP_PROJECT_ID>
 ```
 
-3. Define proyecto, buckets e imagen:
+3. Set the project, buckets and image:
 
 ```bash
 export VERTEX_PROJECT_ID=<GCP_PROJECT_ID>
@@ -120,7 +125,7 @@ export VERTEX_OMNIVLA_STAGING_BUCKET=gs://<STAGING_BUCKET>/omnivla
 export VERTEX_OMNIVLA_TRAIN_BUCKET=gs://<TRAINING_BUCKET>/omnivla
 ```
 
-4. Construye la imagen:
+4. Build the image:
 
 ```bash
 gcloud builds submit \
@@ -129,7 +134,7 @@ gcloud builds submit \
   .
 ```
 
-5. Lanza un smoke test:
+5. Launch a smoke test:
 
 ```bash
 python omnivla_training/vertex/submit_training_job.py \
@@ -138,7 +143,7 @@ python omnivla_training/vertex/submit_training_job.py \
   --sync
 ```
 
-6. Lanza el run completo:
+6. Launch the full run:
 
 ```bash
 python omnivla_training/vertex/submit_training_job.py \
@@ -149,51 +154,50 @@ python omnivla_training/vertex/submit_training_job.py \
   --save-freq 500
 ```
 
-No pongas secretos en archivos. Para Hugging Face o W&B, usa variables de
-entorno (`HF_TOKEN`, `WANDB_API_KEY`) o Secret Manager.
+Do not put secrets in files. For Hugging Face or W&B, use environment variables
+(`HF_TOKEN`, `WANDB_API_KEY`) or Secret Manager.
 
-## Seguridad del repo
+## Repo hygiene
 
-Este repo ignora por defecto:
+By default the repo ignores:
 
-- `.env`, `.env.*`, `.claude/`, claves `*.pem`, `*.key`, `*.p12`
+- `.env`, `.env.*`, `.claude/`, `*.pem`, `*.key`, `*.p12` keys
 - `runs/`, `checkpoints/`, `wandb/`, `lerobot_models/`
-- datasets locales, caches y manifests generados en `config_nav/episode_manifests/*.yaml`
+- local datasets, caches and generated manifests in `config_nav/episode_manifests/*.yaml`
 
-Los archivos de Vertex no contienen project IDs, buckets ni nombres de secretos
-reales. El submitter exige que los definas por variables de entorno antes de
-lanzar un job.
+The Vertex files contain no real project IDs, buckets or secret names. The submitter
+requires you to set them through environment variables before launching a job.
 
-## Que se entrena
+## What gets trained
 
-El fine-tuning parte de `model.vla_path`, por defecto `NHirose/omnivla-original`.
+Fine-tuning starts from `model.vla_path`, which defaults to `NHirose/omnivla-original`.
 
-Esto significa que el checkpoint base por defecto es OmniVLA, no OpenVLA puro. Si quieres una ablacion desde OpenVLA, cambia explicitamente:
+So the default base checkpoint is OmniVLA, not plain OpenVLA. For an ablation from OpenVLA, set it explicitly:
 
 ```yaml
 model:
   vla_path: openvla/openvla-7b
 ```
 
-La ruta recomendada para navegacion es mantener `NHirose/omnivla-original`, porque ya trae preentrenamiento de navegacion. OpenVLA puro es un punto de partida mas general y normalmente requiere mas datos para llegar al mismo comportamiento.
+For navigation, keep `NHirose/omnivla-original`, since it is already pretrained on navigation. Plain OpenVLA is a more general starting point and usually needs more data to reach the same behavior.
 
-Se entrenan tres cosas:
+Three things are trained:
 
-- LoRA adapters insertados en las capas lineales del VLA. Los pesos base del modelo quedan congelados y los parametros nuevos de LoRA capturan la adaptacion al dominio.
-- `pose_projector`: MLP que proyecta `goal_pose` al espacio del LLM cuando hay pose de objetivo disponible.
-- `action_head`: MLP que lee hidden states de los tokens de accion y predice acciones continuas.
+- LoRA adapters inserted into the VLA linear layers. The base weights stay frozen; the new LoRA parameters capture the domain adaptation.
+- `pose_projector`: an MLP that projects `goal_pose` into the LLM space when a goal pose is available.
+- `action_head`: an MLP that reads the hidden states of the action tokens and predicts continuous actions.
 
-No se entrena MBRA. Tampoco se entrena una mezcla de datasets. La ruta canonica toma un dataset LeRobot por run.
+MBRA is not trained, and neither is a dataset mixture. The canonical path takes one LeRobot dataset per run.
 
-## Que YAML se usa
+## Which YAML is used
 
-OmniVLA usa solo este YAML:
+OmniVLA uses only this YAML:
 
 ```text
 config_nav/train_omnivla.yaml
 ```
 
-El trainer lee estas secciones:
+The trainer reads these sections:
 
 - `dataset`
 - `model`
@@ -201,40 +205,40 @@ El trainer lee estas secciones:
 - `checkpoint`
 - `logging`
 
-No lee configs de ACT/LeRobot con secciones como `policy`, `job`, `optimizer`, `num_workers` top-level o `wandb` top-level. Esos YAMLs son de otra pipeline. Si pegas un YAML de ACT en este trainer, la mayoria de campos no tienen significado para OmniVLA.
+It does not read ACT/LeRobot configs with sections such as `policy`, `job`, `optimizer`, top-level `num_workers` or top-level `wandb`. Those YAMLs belong to a different pipeline; if you paste an ACT YAML into this trainer, most fields mean nothing to OmniVLA.
 
-Los otros YAMLs que quedan tienen otro proposito:
+The remaining YAMLs serve other purposes:
 
-- `omnivla_training/cloudbuild.yaml`: build del contenedor de Vertex.
-- `prismatic/vla/datasets/data_config.yaml`: config heredada del paquete Prismatic/RLDS, no es la ruta canonica de entrenamiento.
+- `omnivla_training/cloudbuild.yaml`: builds the Vertex container.
+- `prismatic/vla/datasets/data_config.yaml`: config inherited from the Prismatic/RLDS package; not part of the canonical training path.
 
-No se versionan manifests de entrenamientos viejos. Si un dataset nuevo necesita
-filtrar episodios corruptos, genera un manifest nuevo con
-`omnivla_training/training_scripts/curate_episodes.py` y apunta
-`dataset.episodes_file` a ese archivo.
+Manifests from past runs are not versioned. If a new dataset needs to filter out
+corrupt episodes, generate a new manifest with
+`omnivla_training/training_scripts/curate_episodes.py` and point
+`dataset.episodes_file` to it.
 
-## Que predice el modelo
+## What the model predicts
 
-El dataset entrega acciones crudas de robot, normalmente velocidad lineal y velocidad angular. El adaptador las convierte a un chunk de `NUM_ACTIONS_CHUNK` waypoints. En esta repo el chunk esperado es de 8 pasos y cada accion tiene 4 dimensiones:
+The dataset provides raw robot actions, usually linear and angular velocity. The adapter converts them into a chunk of `NUM_ACTIONS_CHUNK` waypoints. In this repo the chunk is 8 steps and each action has 4 dimensions:
 
 ```text
 [x_normalized, y_normalized, cos(theta), sin(theta)]
 ```
 
-`x` e `y` se normalizan con `dataset.metric_waypoint_spacing`. Por defecto `0.1` significa que una unidad equivale a 10 cm.
+`x` and `y` are normalized by `dataset.metric_waypoint_spacing`. The default `0.1` means one unit equals 10 cm.
 
-El modelo recibe:
+The model receives:
 
-- imagen actual
-- imagen objetivo
-- prompt de lenguaje: `What action should the robot take to <instruction>?`
-- opcionalmente `goal_pose`, si el dataset trae waypoints GPS/UTM suficientes
+- the current image
+- the goal image
+- a language prompt: `What action should the robot take to <instruction>?`
+- optionally `goal_pose`, if the dataset has enough GPS/UTM waypoints
 
-El modelo produce hidden states para los tokens de accion. `action_head` convierte esos hidden states en acciones continuas y la perdida compara contra los waypoints del dataset.
+The model produces hidden states for the action tokens. `action_head` turns them into continuous actions, and the loss compares them against the dataset waypoints.
 
-## Perdidas
+## Losses
 
-La perdida principal es MSE entre accion predicha y accion objetivo:
+The main loss is the MSE between predicted and target actions:
 
 ```text
 loss = action_loss
@@ -242,36 +246,36 @@ loss = action_loss
      + object_loss_weight * object_loss
 ```
 
-- `action_loss`: MSE del chunk completo de acciones.
-- `smoothness_loss`: penaliza cambios bruscos entre acciones consecutivas predichas. Esta activo si `training.smoothness_loss_weight > 0`.
-- `object_loss`: supervision opcional del ultimo waypoint contra `obj_pose_norm`. Solo se aplica cuando el sample tiene pose valida y el objetivo cae dentro del horizonte del chunk.
+- `action_loss`: MSE over the full action chunk.
+- `smoothness_loss`: penalizes abrupt changes between consecutive predicted actions. Active when `training.smoothness_loss_weight > 0`.
+- `object_loss`: optional supervision of the last waypoint against `obj_pose_norm`. Applied only when the sample has a valid pose and the goal falls within the chunk horizon.
 
-La configuracion canonica deja `object_loss_weight: 0.0` porque no todos los datasets tienen pose confiable, y usa `smoothness_loss_weight: 0.02`.
+The canonical config sets `object_loss_weight: 0.0`, because not every dataset has a reliable pose, and `smoothness_loss_weight: 0.02`.
 
-## Contrato del dataset
+## Dataset contract
 
-El trainer espera un dataset en formato LeRobot. Debe poder construirse con `LeRobotDataset("", root, episodes=[...], video_backend="pyav")`.
+The trainer expects a dataset in LeRobot format. It must be loadable with `LeRobotDataset("", root, episodes=[...], video_backend="pyav")`.
 
-Campos esperados:
+Expected fields:
 
-- `observation.image.main` o equivalente parseado como imagen RGB principal.
-- `action`, con al menos velocidad lineal y angular.
-- `episode_index` y `frame_index`.
-- `language_instruction`, opcional. Si falta, se usa `dataset.default_language_instruction`.
-- `observation.state.waypoints`, opcional. Si existe, se usa para construir `goal_pose`.
+- `observation.image.main`, or an equivalent parsed as the main RGB image.
+- `action`, with at least linear and angular velocity.
+- `episode_index` and `frame_index`.
+- `language_instruction`, optional. If missing, `dataset.default_language_instruction` is used.
+- `observation.state.waypoints`, optional. If present, it is used to build `goal_pose`.
 
-La imagen objetivo es el ultimo frame del episodio. Esto hace que el entrenamiento sea goal-conditioned: el modelo aprende a moverse desde el frame actual hacia el estado visual final del episodio.
+The goal image is the last frame of the episode. This makes training goal-conditioned: the model learns to move from the current frame toward the final visual state of the episode.
 
-Si hay waypoints validos, el sample usa `modality_id_with_pose` (por defecto `8`). Si no hay pose, usa `modality_id_without_pose` (por defecto `6`) y entrena con imagen objetivo + lenguaje.
+If there are valid waypoints, the sample uses `modality_id_with_pose` (default `8`). Without a pose it uses `modality_id_without_pose` (default `6`) and trains on goal image + language.
 
-## Episodios limpios
+## Clean episodes
 
-`dataset.episodes_file` apunta a un manifest compacto de episodios. El formato recomendado es YAML por rangos:
+`dataset.episodes_file` points to a compact episode manifest. The recommended format is YAML with ranges:
 
 ```yaml
 kind: omnivla_episode_manifest
 schema_version: 1
-repo_id: mi_org/mi_dataset
+repo_id: my_org/my_dataset
 video_key: observation.image.main
 summary:
   total_episode_count: 12
@@ -284,7 +288,7 @@ excluded_episode_ranges:
   - [5, 6]
 ```
 
-El trainer tambien sigue aceptando formatos simples para casos pequenos:
+For small cases the trainer also accepts simple formats:
 
 ```json
 [0, 1, 2, 3]
@@ -294,54 +298,55 @@ El trainer tambien sigue aceptando formatos simples para casos pequenos:
 {"clean_episodes": [0, 1, 2, 3]}
 ```
 
-Si se define `episodes_file`, el trainer usa solo esos episodios. Si ademas `val_ratio > 0`, separa una fraccion como holdout. Importante: hoy ese holdout no se evalua durante entrenamiento; solo queda fuera de optimizacion. Para entrenar con todo el subset limpio, deja `val_ratio: 0.0`.
+When `episodes_file` is set, the trainer uses only those episodes. If `val_ratio > 0` as well, it holds out a fraction. Note: this holdout is not evaluated during training; it is only excluded from optimization. To train on the whole clean subset, leave `val_ratio: 0.0`.
 
-## Curar episodios corruptos
+## Curating corrupt episodes
 
-La unica herramienta soportada para curar episodios es:
+The only supported tool for curating episodes is:
 
 ```bash
 python omnivla_training/training_scripts/curate_episodes.py
 ```
 
-Hace tres cosas en una sola pasada:
+It does three things in a single pass:
 
-- lee `meta/episodes/**/*.parquet`
-- aplica exclusiones manuales de episodios, rangos o archivos de video
-- opcionalmente abre los MP4 y excluye episodios cuyo `to_timestamp` cae fuera de la duracion real del video
+- reads `meta/episodes/**/*.parquet`
+- applies manual exclusions of episodes, ranges or video files
+- optionally opens the MP4s and excludes episodes whose `to_timestamp` falls outside the real video duration
 
-Ejemplo para generar un manifest nuevo desde un dataset remoto:
+Example that generates a new manifest from a remote dataset:
 
 ```bash
 python omnivla_training/training_scripts/curate_episodes.py \
-  --repo-id mi_org/mi_dataset \
+  --repo-id my_org/my_dataset \
   --check-video-duration \
   --overflow-threshold-s 0.5 \
-  --output config_nav/episode_manifests/mi_dataset.yaml
+  --output config_nav/episode_manifests/my_dataset.yaml
 ```
 
-Ejemplo con un dataset local y exclusiones manuales:
+Example with a local dataset and manual exclusions:
 
 ```bash
 python omnivla_training/training_scripts/curate_episodes.py \
-  --root /mnt/datasets/mi_dataset \
+  --root /mnt/datasets/my_dataset \
   --exclude-episode-range 720 829 \
   --exclude-video chunk-000:33 \
-  --output config_nav/episode_manifests/mi_dataset.yaml
+  --output config_nav/episode_manifests/my_dataset.yaml
 ```
 
-Para una pasada rapida que no descargue/abra videos, omite `--check-video-duration`; en ese modo solo se aplican exclusiones manuales. Para datasets remotos, `--check-video-duration` puede descargar muchos MP4, asi que conviene correrlo una vez, revisar el manifest y versionar solo el YAML compacto.
+For a quick pass that does not download or open videos, omit `--check-video-duration`; in that mode only manual exclusions apply. For remote datasets, `--check-video-duration` may download many MP4s, so run it once, review the manifest and version only the compact YAML.
 
-## Config canonica
+## Canonical config
 
-Edita `config_nav/train_omnivla.yaml`. Ese archivo esta documentado campo por campo con comentarios, opciones validas y presets comentados para casos comunes como `robotcom/single_waypoints`, dataset local, curacion de episodios y ablacion desde OpenVLA.
+Edit `config_nav/train_omnivla.yaml`. Every field in it is documented with comments, valid options and commented presets for common cases such as the full `robotcom/R-KNav_dataset`, a local dataset, episode curation and an OpenVLA ablation.
 
-Las secciones efectivas son:
+The effective sections are:
 
 ```yaml
 dataset:
   root: null
-  repo_id: robotcom/single_waypoints
+  repo_id: robotcom/R-KNav_dataset
+  first_file_only: true
 
 model:
   vla_path: NHirose/omnivla-original
@@ -358,139 +363,137 @@ logging:
     enable: false
 ```
 
-Usa una de estas dos formas para el dataset:
+Use one of these two forms for the dataset:
 
-- `dataset.root: /ruta/local/al/snapshot`
-- `dataset.root: null` y `dataset.repo_id: owner/dataset`
+- `dataset.root: /path/to/local/snapshot`
+- `dataset.root: null` and `dataset.repo_id: owner/dataset`
 
-Para datasets privados en Hugging Face, exporta `HF_TOKEN` antes de entrenar.
+For private Hugging Face datasets, export `HF_TOKEN` before training.
 
-No agregues secciones de ACT como `policy`, `job`, `optimizer` o `wandb` top-level: pertenecen a otra pipeline y este trainer no las lee.
+Do not add ACT sections such as `policy`, `job`, `optimizer` or top-level `wandb`: they belong to a different pipeline and this trainer does not read them.
 
-## Inspeccionar antes de entrenar
+## Inspect before training
 
-Siempre inspecciona el dataset con el mismo YAML que vas a entrenar:
+Always inspect the dataset with the same YAML you will train with:
 
 ```bash
 bash scripts/omnivla_training.sh inspect
 ```
 
-Esto descarga o resuelve el dataset, aplica el subset de episodios, carga processor/tokenizer y muestra shapes de un sample. Si esto falla, el entrenamiento tambien va a fallar.
+This downloads or resolves the dataset, applies the episode subset, loads the processor/tokenizer and prints the shapes of one sample. If this fails, training will fail too.
 
-Para inspeccionar otro sample:
+To inspect another sample:
 
 ```bash
 bash scripts/omnivla_training.sh inspect --sample-idx 100
 ```
 
-## Smoke test local
+## Local smoke test
 
-Antes de intentar entrenar, corre el doctor:
+Before training, run the doctor:
 
 ```bash
 bash scripts/omnivla_training.sh doctor
 ```
 
-Ese comando revisa config, manifest, imports principales, `torchrun`, `lerobot` y CUDA. Si quieres revisar solo archivos/config sin exigir GPU:
+It checks the config, manifest, main imports, `torchrun`, `lerobot` and CUDA. To check only files and config without requiring a GPU:
 
 ```bash
 bash scripts/omnivla_training.sh doctor --static-only
 ```
 
-Ejecuta un paso de optimizacion:
+Run one optimization step:
 
 ```bash
 bash scripts/omnivla_training.sh smoke
 ```
 
-El smoke test necesita CUDA. Si no hay GPU, el trainer falla temprano con `CUDA is required for OmniVLA training`.
+The smoke test needs CUDA. Without a GPU, the trainer fails early with `CUDA is required for OmniVLA training`.
 
-Para RTX 50 / Blackwell, usa PyTorch con CUDA 12.8 o mas nuevo. El setup
-canonico ya usa `torch==2.7.0` con `cu128` por defecto. Wheels antiguos como
-`torch==2.2.0+cu121` pueden decir que CUDA existe, pero fallan al ejecutar
-kernels en `sm_120`.
+For RTX 50 / Blackwell, use PyTorch with CUDA 12.8 or newer. The canonical setup
+already uses `torch==2.7.0` with `cu128` by default. Older wheels such as
+`torch==2.2.0+cu121` may report that CUDA is available, but fail when running
+kernels on `sm_120`.
 
-Los tests unitarios estaticos del repo se corren con:
+The repo's static unit tests run with:
 
 ```bash
 bash scripts/omnivla_training.sh check
 ```
 
-## Entrenamiento local completo
+## Full local training
 
-Un GPU:
+Single GPU:
 
 ```bash
 bash scripts/omnivla_training.sh train
 ```
 
-Varios GPUs en la misma maquina:
+Multiple GPUs on the same machine:
 
 ```bash
 NPROC_PER_NODE=2 bash scripts/omnivla_training.sh train
 ```
 
-El batch efectivo es:
+The effective batch size is:
 
 ```text
-training.batch_size * numero_de_gpus * training.grad_accumulation_steps
+training.batch_size * num_gpus * training.grad_accumulation_steps
 ```
 
-Con los defaults `1 * 1 * 8 = 8`.
+With the defaults, `1 * 1 * 8 = 8`.
 
-## Logging con W&B
+## W&B logging
 
-Activa W&B en el YAML:
+Enable W&B in the YAML:
 
 ```yaml
 logging:
   wandb:
     enable: true
-    entity: tu_entity
+    entity: your_entity
     project: omnivla-training
 ```
 
-Luego:
+Then:
 
 ```bash
 export WANDB_API_KEY=...
 ```
 
-Si W&B esta desactivado, el trainer imprime metricas en stdout.
+With W&B disabled, the trainer prints metrics to stdout.
 
 ## Checkpoints
 
-Los checkpoints se guardan bajo `checkpoint.run_root_dir` con un nombre derivado de modelo, dataset, batch y learning rate.
+Checkpoints are saved under `checkpoint.run_root_dir`, with a name derived from the model, dataset, batch size and learning rate.
 
-Cada checkpoint contiene:
+Each checkpoint contains:
 
-- `lora_adapter/`: pesos LoRA y `adapter_config.json`.
-- `action_head--{step}_checkpoint.pt`: head continuo.
-- `pose_projector--{step}_checkpoint.pt`: projector de pose.
-- `training_state--{step}_checkpoint.pt`: estado del optimizer, del scheduler y el `global_step`.
-- `resolved_config.yaml`: config final, incluyendo el modelo base pedido y el path resuelto.
-- `_CHECKPOINT_COMPLETE`: marcador vacio, escrito al final, despues de que todo lo anterior ya quedo en disco. Un checkpoint sin este archivo esta incompleto (por ejemplo, interrumpido a mitad de guardado por una preemption de Spot) y no debe usarse para reanudar.
-- archivos del tokenizer/processor.
+- `lora_adapter/`: LoRA weights and `adapter_config.json`.
+- `action_head--{step}_checkpoint.pt`: the continuous action head.
+- `pose_projector--{step}_checkpoint.pt`: the pose projector.
+- `training_state--{step}_checkpoint.pt`: optimizer state, scheduler state and `global_step`.
+- `resolved_config.yaml`: the final config, including the requested base model and its resolved path.
+- `_CHECKPOINT_COMPLETE`: an empty marker written last, after everything above is on disk. A checkpoint without it is incomplete (for example, interrupted mid save by a Spot preemption) and must not be used to resume.
+- tokenizer/processor files.
 
-Por defecto `merge_lora_during_training: false`. Esto evita un merge caro durante training. La inferencia fusiona LoRA al cargar.
+`merge_lora_during_training` defaults to `false`, which avoids an expensive merge during training. Inference merges LoRA at load time.
 
-### Reanudar un run interrumpido
+### Resuming an interrupted run
 
 ```bash
 python vla-scripts/train_omnivla.py --config config_nav/train_omnivla.yaml \
   --resume-from runs/omnivla_train/omnivla-original+my_dataset+b8+lr-2e-05--5000_chkpt
 ```
 
-Esto recarga el adapter LoRA, `pose_projector`, `action_head`, y el estado del
-optimizer/scheduler desde ese checkpoint, y continua el conteo de pasos desde
-ahi en vez de reiniciar `global_step` en 0. El trainer se niega a reanudar
-desde un checkpoint sin `_CHECKPOINT_COMPLETE`. Antes de esto, un run
-interrumpido siempre reiniciaba desde `model.vla_path`, descartando todo el
-progreso guardado.
+This reloads the LoRA adapter, `pose_projector`, `action_head` and the
+optimizer/scheduler state from that checkpoint, and continues the step count from
+there instead of resetting `global_step` to 0. The trainer refuses to resume from
+a checkpoint without `_CHECKPOINT_COMPLETE`.
 
-## Inferencia desde un checkpoint
+## Inference from a checkpoint
 
-Configura `inference/run_omnivla.py`:
+Configure `inference/run_omnivla.py`:
 
 ```python
 class InferenceConfig:
@@ -499,11 +502,11 @@ class InferenceConfig:
     resume_step: int = 23500
 ```
 
-Con `base_model_path = None`, inferencia busca el modelo base en `resolved_config.yaml` y luego en `lora_adapter/adapter_config.json`.
+With `base_model_path = None`, inference looks up the base model in `resolved_config.yaml`, then in `lora_adapter/adapter_config.json`.
 
 ## Vertex AI
 
-Vertex AI no tiene un trainer distinto. El submitter solo prepara el job y el wrapper ejecuta:
+Vertex AI does not use a separate trainer. The submitter only prepares the job, and the wrapper runs:
 
 ```bash
 python -m torch.distributed.run --standalone --nnodes 1 --nproc-per-node N \
@@ -511,9 +514,9 @@ python -m torch.distributed.run --standalone --nnodes 1 --nproc-per-node N \
   --config /tmp/omnivla_output/runtime_config.yaml
 ```
 
-### Entorno de submit
+### Submit environment
 
-Usa un entorno separado para enviar jobs; no necesitas instalar CUDA aqui:
+Use a separate environment to submit jobs; CUDA is not needed here:
 
 ```bash
 conda create -n omnivla-vertex-submit python=3.10 -y
@@ -525,10 +528,10 @@ gcloud auth application-default login
 gcloud config set project <GCP_PROJECT_ID>
 ```
 
-### Variables obligatorias
+### Required variables
 
-El repo no trae project IDs, buckets ni nombres de secretos reales. Define todo
-por variables de entorno:
+The repo ships no real project IDs, buckets or secret names. Set everything
+through environment variables:
 
 ```bash
 export VERTEX_PROJECT_ID=<GCP_PROJECT_ID>
@@ -542,25 +545,25 @@ export VERTEX_OMNIVLA_ACCELERATOR_COUNT=1
 export VERTEX_OMNIVLA_BOOT_DISK_SIZE_GB=500
 ```
 
-`submit_training_job.py` falla temprano si falta alguna de estas variables
-obligatorias:
+`submit_training_job.py` fails early if any of these required variables is
+missing:
 
 - `VERTEX_PROJECT_ID`
 - `VERTEX_OMNIVLA_IMAGE_URI`
 - `VERTEX_OMNIVLA_STAGING_BUCKET`
 - `VERTEX_OMNIVLA_TRAIN_BUCKET`
 
-### Tokens y secretos
+### Tokens and secrets
 
-No guardes tokens en el repo. Para datasets/modelos privados, usa una de estas
-dos rutas:
+Do not store tokens in the repo. For private datasets or models, use one of two
+options:
 
 ```bash
 export HF_TOKEN=...
 export WANDB_API_KEY=...
 ```
 
-o guarda los valores en Secret Manager y pasa solo los nombres:
+or store the values in Secret Manager and pass only their names:
 
 ```bash
 export VERTEX_HF_TOKEN_SECRET=<secret-name>
@@ -569,9 +572,9 @@ export VERTEX_WANDB_SECRET=<secret-name>
 export VERTEX_WANDB_SECRET_VERSION=latest
 ```
 
-Si no usas W&B, deja `logging.wandb.enable: false` en el YAML.
+If you do not use W&B, leave `logging.wandb.enable: false` in the YAML.
 
-Para `us-east4`, usa A100 80GB:
+For `us-east4`, use A100 80GB:
 
 ```bash
 export VERTEX_REGION=us-east4
@@ -580,14 +583,14 @@ export VERTEX_OMNIVLA_ACCELERATOR_TYPE=NVIDIA_A100_80GB
 export VERTEX_OMNIVLA_ACCELERATOR_COUNT=1
 ```
 
-### Construir imagen
+### Build the image
 
 ```bash
 gcloud builds submit --config omnivla_training/cloudbuild.yaml .
 ```
 
-La imagen usa PyTorch 2.7.0 + CUDA 12.8 por defecto. Si tu proyecto necesita
-otra version, pasala al build:
+The image uses PyTorch 2.7.0 + CUDA 12.8 by default. If your project needs another
+version, pass it to the build:
 
 ```bash
 gcloud builds submit \
@@ -596,7 +599,7 @@ gcloud builds submit \
   .
 ```
 
-### Smoke test en Vertex
+### Vertex smoke test
 
 ```bash
 python omnivla_training/vertex/submit_training_job.py \
@@ -605,7 +608,7 @@ python omnivla_training/vertex/submit_training_job.py \
   --sync
 ```
 
-### Run completo en Vertex
+### Full Vertex run
 
 ```bash
 python omnivla_training/vertex/submit_training_job.py \
@@ -616,122 +619,77 @@ python omnivla_training/vertex/submit_training_job.py \
   --save-freq 500
 ```
 
-El wrapper descarga datasets/modelos desde `gs://` si los pasas como override, escribe outputs en disco local y sincroniza periodicamente a `VERTEX_OMNIVLA_TRAIN_BUCKET`.
+The wrapper downloads datasets and models from `gs://` if you pass them as overrides, writes outputs to local disk and periodically syncs them to `VERTEX_OMNIVLA_TRAIN_BUCKET`.
 
-### Checklist Vertex
+### Vertex checklist
 
-Antes de lanzar un run largo:
+Before launching a long run:
 
 1. `bash scripts/omnivla_training.sh check`
-2. Edita `config_nav/train_omnivla.yaml`.
-3. Define las variables `VERTEX_*`.
-4. Construye la imagen con `gcloud builds submit`.
-5. Lanza primero `--smoke-test --sync`.
-6. Lanza el run completo cuando el smoke pase.
+2. Edit `config_nav/train_omnivla.yaml`.
+3. Set the `VERTEX_*` variables.
+4. Build the image with `gcloud builds submit`.
+5. Launch `--smoke-test --sync` first.
+6. Launch the full run once the smoke test passes.
 
-## Cambiar de dataset
+## Switching datasets
 
-Para entrenar otro dataset, cambia solo el YAML:
+To train on another dataset, change only the YAML:
 
 ```yaml
 dataset:
-  name: mi_dataset
-  root: /mnt/datasets/mi_dataset
+  name: my_dataset
+  root: /mnt/datasets/my_dataset
   repo_id: null
   episodes_file: null
 ```
 
-o:
+or:
 
 ```yaml
 dataset:
-  name: mi_dataset
+  name: my_dataset
   root: null
-  repo_id: mi_org/mi_dataset
+  repo_id: my_org/my_dataset
   revision: main
   episodes_file: null
 ```
 
-Si necesitas excluir episodios corruptos, genera un manifest para ese dataset y
-cambia `episodes_file` a ese path. Despues corre inspeccion y smoke test antes
-del run largo.
+To exclude corrupt episodes, generate a manifest for that dataset and set
+`episodes_file` to its path. Then run the inspection and the smoke test before
+the long run.
 
-## Ejemplo: `robotcom/single_waypoints`
+## Example: `robotcom/R-KNav_dataset`
 
-El YAML de ACT que contiene `policy.type: act`, `chunk_size: 100`, `vision_backbone: resnet18`, etc. no sirve directamente para OmniVLA. Para entrenar OmniVLA con ese dataset, usa el preset comentado al final de `config_nav/train_omnivla.yaml` o edita el bloque `dataset` asi:
-
-```yaml
-dataset:
-  name: single_waypoints
-  root: null
-  repo_id: robotcom/single_waypoints
-  revision: main
-  local_files_only: false
-  video_backend: pyav
-  tolerance_s: 0.001
-  max_decode_retries: 8
-  episodes_file: null
-  val_ratio: 0.0
-  split_seed: 7
-  num_workers: 4
-  context_size: 0
-  action_spacing: 1
-  action_key: observation.state
-  aux_image_size: [96, 96]
-  metric_waypoint_spacing: 0.1
-  default_language_instruction: reach the goal image
-  modality_id_without_pose: 6
-  modality_id_with_pose: 8
-```
-
-Mantén el bloque `model` como:
-
-```yaml
-model:
-  vla_path: NHirose/omnivla-original
-  num_images_in_input: 2
-  attn_implementation: sdpa
-  use_lora: true
-  lora_rank: 32
-  lora_dropout: 0.0
-```
-
-Para una prueba pequena, baja pasos y workers:
-
-```yaml
-training:
-  batch_size: 1
-  grad_accumulation_steps: 8
-  max_steps: 1000
-```
-
-Luego:
+The default config trains on the public [R-KNav](https://huggingface.co/datasets/robotcom/R-KNav_dataset) dataset with `first_file_only: true`: it downloads metadata plus the first data and video files (about 1.6 GB, 23 episodes) instead of the full 720 GB. That is enough for:
 
 ```bash
 bash scripts/omnivla_training.sh inspect
 bash scripts/omnivla_training.sh smoke
 ```
 
-Importante: ese dataset puede ser tiny, pero OmniVLA sigue siendo un modelo 7B. El comentario del YAML de ACT sobre 8 GB VRAM aplica a ACT/ResNet18, no a OmniVLA. Para OmniVLA espera una GPU grande tipo A100/L4 grande o Vertex.
+For a full run set `first_file_only: false`, or download the dataset once and point `dataset.root` at it. The settings of our R-KNav fine-tune are in the README.
 
-Tambien es importante `action_key: observation.state` para `single_waypoints`: en ese dataset el campo `action` esta definido como `t1_latitude/t1_longitude`, mientras que `observation.state` contiene `twist.twist.linear.x` y `twist.twist.angular.z`. El trainer necesita velocidades `[linear, angular]` para convertirlas al chunk de waypoints OmniVLA.
+R-KNav stores `[linear, angular]` velocity commands in `action`, so `action_key: action`. Datasets that keep GPS targets in `action` and robot twist in `observation.state` need `action_key: observation.state`; the trainer integrates these velocities into the OmniVLA waypoint chunk.
 
-## Ajustes importantes
+Note: OmniVLA is a 7B model. Expect to need a large GPU such as an A100, or Vertex.
 
-- `training.vla_learning_rate`: LR para LoRA. Mantener bajo si partes de `NHirose/omnivla-original`.
-- `training.head_learning_rate`: LR para `action_head` y `pose_projector`, que empiezan desde cero.
-- `training.max_steps`: numero de pasos de optimizador, no numero de samples.
-- `checkpoint.save_freq`: frecuencia de checkpoints por pasos de optimizador.
-- `dataset.num_workers`: subir en maquinas grandes; bajar si hay problemas de memoria o video decoding.
-- `dataset.context_size`: cuantos frames historicos se cargan para tensores auxiliares `cur_image`.
-- `dataset.action_spacing`: separacion entre acciones futuras dentro del chunk.
-- `dataset.tolerance_s`: tolerancia de LeRobot/video timestamps. Si el decoder salta errores, revisa o cura episodios.
+## Key settings
 
-## Problemas comunes
+- `training.vla_learning_rate`: LR for LoRA. Keep it low when starting from `NHirose/omnivla-original`.
+- `training.head_learning_rate`: LR for `action_head` and `pose_projector`, which start from scratch.
+- `training.max_steps`: number of optimizer steps, not number of samples.
+- `checkpoint.save_freq`: checkpoint frequency in optimizer steps.
+- `dataset.num_workers`: raise on large machines; lower if you hit memory or video decoding problems.
+- `dataset.context_size`: how many past frames are loaded for the auxiliary `cur_image` tensors.
+- `dataset.action_spacing`: spacing between future actions within the chunk.
+- `dataset.tolerance_s`: LeRobot video timestamp tolerance. If the decoder raises errors, review or curate the episodes.
+
+## Troubleshooting
 
 `Unable to import LeRobot dataset classes`
 
-Instala LeRobot compatible:
+Install a compatible LeRobot:
 
 ```bash
 pip install --no-deps lerobot==0.4.3
@@ -739,20 +697,20 @@ pip install --no-deps lerobot==0.4.3
 
 `CUDA is required for OmniVLA training`
 
-El trainer no tiene modo CPU. Usa una GPU local o Vertex.
+The trainer has no CPU mode. Use a local GPU or Vertex.
 
-Errores de video decoding o timestamp tolerance
+Video decoding or timestamp tolerance errors
 
-Primero baja `dataset.num_workers` para diagnosticar. Si el episodio esta corrupto, genera un nuevo manifest con `omnivla_training/training_scripts/curate_episodes.py` y apunta `dataset.episodes_file` a ese YAML.
+First lower `dataset.num_workers` to diagnose. If the episode is corrupt, generate a new manifest with `omnivla_training/training_scripts/curate_episodes.py` and point `dataset.episodes_file` to that YAML.
 
 OOM
 
-Baja `training.batch_size` a `1`, sube `grad_accumulation_steps` para mantener batch efectivo, reduce `dataset.num_workers`, o usa una GPU con mas memoria. Para 7B, A100 es el target practico.
+Lower `training.batch_size` to `1`, raise `grad_accumulation_steps` to keep the effective batch size, reduce `dataset.num_workers`, or use a GPU with more memory. For a 7B model, an A100 is the practical target.
 
-W&B pide login durante un run no interactivo
+W&B asks for login during a non-interactive run
 
-Deja `logging.wandb.enable: false` o exporta `WANDB_API_KEY`.
+Leave `logging.wandb.enable: false` or export `WANDB_API_KEY`.
 
-## Estado actual de validacion
+## Validation status
 
-El trainer registra metricas de entrenamiento: `loss`, `action_loss`, `action_l1`, `final_xy_l1`, `smoothness_loss`, `object_loss`, `grad_norm` y learning rates. Todavia no ejecuta evaluacion periodica sobre holdout. Si necesitas comparar checkpoints, usa un split fijo de episodios y evalua offline con inferencia o un script de rollout.
+The trainer logs training metrics: `loss`, `action_loss`, `action_l1`, `final_xy_l1`, `smoothness_loss`, `object_loss`, `grad_norm` and learning rates. It does not yet run periodic holdout evaluation. To compare checkpoints, hold out episodes and score them with `omnivla_training/offline_eval.py` (see the README).

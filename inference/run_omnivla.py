@@ -82,6 +82,10 @@ def resolve_base_model_path(cfg: "InferenceConfig") -> str:
         if base_model:
             return base_model
 
+    # A released checkpoint like omnivla-original holds the full model next to its adapter.
+    if os.path.exists(os.path.join(cfg.checkpoint_dir, "config.json")):
+        return cfg.checkpoint_dir
+
     adapter_config_path = os.path.join(cfg.checkpoint_dir, "lora_adapter", "adapter_config.json")
     if os.path.exists(adapter_config_path):
         with open(adapter_config_path, "r", encoding="utf-8") as handle:
@@ -519,11 +523,9 @@ class InferenceConfig:
     resume: bool = True
     # Leave as None to read the base model from the checkpoint metadata.
     base_model_path: Optional[str] = None
-    # Local path to the checkpoint folder produced by vla-scripts/train_omnivla.py.
-    # It must contain: lora_adapter/, action_head--{step}_checkpoint.pt,
-    # pose_projector--{step}_checkpoint.pt, and tokenizer files.
-    checkpoint_dir: str = "./checkpoints/openvla-7b+dataset_20260330+b8+lr-2e-05--23500_chkpt"
-    resume_step: Optional[int] = 23500
+    # A clone of NHirose/omnivla-original, or a --<step>_chkpt folder from vla-scripts/train_omnivla.py.
+    checkpoint_dir: str = "./omnivla-original"
+    resume_step: Optional[int] = 120000
     use_l1_regression: bool = True
     use_diffusion: bool = False
     use_film: bool = False

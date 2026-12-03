@@ -64,6 +64,35 @@ def drop_holdout(episodes: list[int], holdout: list[int]) -> list[int]:
     return kept
 
 
+# Metadata plus the first data and video files: a small download for smoke runs on a large dataset.
+FIRST_FILE_PATTERNS = ["meta/*", "meta/**", "data/chunk-000/file-000.parquet", "videos/*/chunk-000/file-000.mp4"]
+
+
+def first_file_episodes(episodes_meta: list[dict[str, Any]]) -> list[int]:
+    """Episodes whose data and every video live in file 000 of chunk 000."""
+    return [
+        row["episode_index"]
+        for row in episodes_meta
+        if all(v == 0 for k, v in row.items() if k.endswith(("chunk_index", "file_index")))
+    ]
+
+
+def read_first_file_episodes(root: Path) -> list[int]:
+    """first_file_episodes over a LeRobot v3 dataset's meta/episodes parquet files."""
+    import pyarrow.parquet as pq
+
+    paths = sorted(Path(root, "meta", "episodes").rglob("*.parquet"))
+    columns = ["episode_index"] + [
+        c
+        for c in pq.read_schema(paths[0]).names
+        if c.startswith(("data/", "videos/")) and c.endswith(("chunk_index", "file_index"))
+    ]
+    rows = []
+    for path in paths:
+        rows += pq.read_table(path, columns=columns).to_pylist()
+    return first_file_episodes(rows)
+
+
 def load_episode_subset(path: Path) -> list[int]:
     payload = load_structured_file(path)
 
