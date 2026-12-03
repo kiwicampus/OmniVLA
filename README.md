@@ -47,7 +47,7 @@ Please set up a conda environment (see the setup section in [TRAINING.md](TRAINI
 
 ### Fine-tuning on LeRobot navigation data (this fork)
 The full guide is [TRAINING.md](TRAINING.md). The short path, on one GPU:
-```
+```bash 
 bash scripts/omnivla_training.sh setup      # conda env
 conda activate omnivla
 # edit config_nav/train_omnivla.yaml: dataset.root or dataset.repo_id, dataset.action_key
@@ -97,12 +97,14 @@ training:
 
 ### Offline evaluation
 `omnivla_training/offline_eval.py` scores a checkpoint on dataset frames and checks the dataset itself:
-```
+```bash
 # CPU: do the goal inputs predict the turns? do text labels match the turns?
 python omnivla_training/offline_eval.py goal-check --dataset-root <dataset> --num-episodes 300
 python omnivla_training/offline_eval.py text-check --dataset-root <dataset> --min-deg 90
+
 # CPU: hold out whole areas (500 m grid cells) for evaluation; pass the file to training and eval
 python omnivla_training/offline_eval.py holdout --dataset-root <dataset> --cell-m 500 --output holdout.json
+
 # GPU: score a checkpoint on held-out frames in every goal modality
 python omnivla_training/offline_eval.py eval --checkpoint-dir <checkpoint> --dataset-root <dataset> \
   --episodes-file holdout.json --num-samples 100 --seed 0 --turning-share 0.5 --turn-rate 0.3 \
