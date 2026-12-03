@@ -661,7 +661,7 @@ the long run.
 
 ## Example: `robotcom/R-KNav_dataset`
 
-The default config trains on the public [R-KNav](https://huggingface.co/datasets/robotcom/R-KNav_dataset) dataset with `first_file_only: true`: it downloads metadata plus the first data and video files (about 1.6 GB, 23 episodes) instead of the full 720 GB. That is enough for:
+The default config trains on the gated [R-KNav](https://huggingface.co/datasets/robotcom/R-KNav_dataset) dataset (request access on that page, then run `hf auth login`) with `first_file_only: true`: it downloads metadata plus the first data and video files (about 1.6 GB, 23 episodes) instead of the full 720 GB. That is enough for:
 
 ```bash
 bash scripts/omnivla_training.sh inspect

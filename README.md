@@ -46,7 +46,7 @@ Please set up a conda environment (see the setup section in [TRAINING.md](TRAINI
 4. Run OmniVLA to control the real robot. Modify "run_omnivla_edge.py" to update the robot’s state (camera image, GPS signal) and adjust the goal information accordingly. Then, feed the generated velocity commands to your robot.
 
 ### Fine-tuning on LeRobot navigation data (this fork)
-The full guide is [TRAINING.md](TRAINING.md). The short path, on one GPU:
+The full guide is [TRAINING.md](TRAINING.md). The default config trains on R-KNav, which is gated: request access on its [Hugging Face page](https://huggingface.co/datasets/robotcom/R-KNav_dataset), then run `hf auth login`. The short path, on one GPU:
 ```bash 
 bash scripts/omnivla_training.sh setup      # conda env
 conda activate omnivla

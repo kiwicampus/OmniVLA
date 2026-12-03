@@ -17,7 +17,7 @@
 #
 # Default intent of this file:
 # - Fine-tune OmniVLA, not OpenVLA pure.
-# - Use the public robotcom/R-KNav_dataset, first file only (23 episodes, 1.6 GB)
+# - Use the gated robotcom/R-KNav_dataset (request access, then `hf auth login`), first file only (23 episodes, 1.6 GB)
 #   so a smoke test does not download all 720 GB.
 # - Use all episodes by default; no old training manifests are shipped.
 # - Save LoRA adapter + action_head + pose_projector checkpoints.
