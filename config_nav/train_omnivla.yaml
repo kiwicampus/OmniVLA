@@ -17,7 +17,8 @@
 #
 # Default intent of this file:
 # - Fine-tune OmniVLA, not OpenVLA pure.
-# - Use robotcom/single_waypoints as a tiny public smoke-test dataset.
+# - Use the public robotcom/R-KNav_dataset, first file only (23 episodes, 1.6 GB)
+#   so a smoke test does not download all 720 GB.
 # - Use all episodes by default; no old training manifests are shipped.
 # - Save LoRA adapter + action_head + pose_projector checkpoints.
 # - For a real run, copy this file or edit the dataset block to point at your
@@ -55,7 +56,7 @@
 # -----------------------------------------------------------------------------
 dataset:
   # Human-readable label used in run/checkpoint names. It does not change data.
-  name: single_waypoints
+  name: rknav_first_file
 
   # Local dataset root. Use an absolute path when training from disk.
   # Example:
@@ -65,9 +66,13 @@ dataset:
 
   # Hugging Face dataset repo. Used only when root is null.
   # Examples:
-  #   repo_id: robotcom/single_waypoints
+  #   repo_id: robotcom/R-KNav_dataset
   #   repo_id: my_org/my_dataset
-  repo_id: robotcom/single_waypoints
+  repo_id: robotcom/R-KNav_dataset
+
+  # true = download only metadata plus the first data and video files, and train
+  # on the episodes fully inside them. Set false for a full run.
+  first_file_only: true
 
   # Hugging Face revision: branch, tag, or commit hash.
   revision: main
@@ -125,13 +130,13 @@ dataset:
   # vector [linear_velocity, angular_velocity].
   #
   # Common cases:
-  # - robotcom/single_waypoints: observation.state
-  # - many velocity-control navigation datasets: action
+  # - robotcom/R-KNav_dataset and many velocity-control navigation datasets: action
+  # - datasets that store GPS targets in `action`: observation.state
   #
   # Why this exists: some LeRobot datasets store GPS/lat-lon waypoint targets in
   # `action` and store robot twist in `observation.state`. Feeding lat/lon into
   # the velocity integrator would train nonsense.
-  action_key: observation.state
+  action_key: action
 
   # Resolution for auxiliary cur_image / goal_image_8 tensors. This does not
   # change the VLA image processor resolution. Kept small for memory.
@@ -201,8 +206,7 @@ model:
 # With defaults on 1 GPU: 1 * 1 * 8 = 8.
 #
 # Note about memory:
-# The ACT config for robotcom/single_waypoints can fit on ~8 GB because ACT is
-# small. OmniVLA is a 7B-class VLA. Even with a tiny dataset, use a large GPU.
+# OmniVLA is a 7B-class VLA. Even with a tiny dataset, use a large GPU.
 # -----------------------------------------------------------------------------
 training:
   # Per-GPU microbatch. Keep 1 for 7B unless you have lots of VRAM.
@@ -308,12 +312,13 @@ logging:
 # =============================================================================
 
 # -----------------------------------------------------------------------------
-# Preset: keep the default public smoke dataset
+# Preset: full R-KNav dataset (720 GB download; see README for the training recipe)
 # -----------------------------------------------------------------------------
 # dataset:
-#   name: single_waypoints
+#   name: rknav
 #   root: null
-#   repo_id: robotcom/single_waypoints
+#   repo_id: robotcom/R-KNav_dataset
+#   first_file_only: false
 #   revision: main
 #   local_files_only: false
 #   video_backend: pyav
@@ -325,7 +330,7 @@ logging:
 #   num_workers: 4
 #   context_size: 0
 #   action_spacing: 1
-#   action_key: observation.state
+#   action_key: action
 #   aux_image_size: [96, 96]
 #   metric_waypoint_spacing: 0.1
 #   default_language_instruction: reach the goal image
@@ -393,7 +398,7 @@ logging:
 #
 # python omnivla_training/vertex/submit_training_job.py \
 #   --config-path config_nav/train_omnivla.yaml \
-#   --dataset-repo-id robotcom/single_waypoints \
+#   --dataset-repo-id robotcom/R-KNav_dataset \
 #   --model-path NHirose/omnivla-original \
 #   --steps 1000 \
 #   --batch-size 1 \

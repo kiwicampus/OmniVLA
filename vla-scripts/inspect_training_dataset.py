@@ -23,7 +23,7 @@ _OMNIVLA_ROOT = Path(__file__).resolve().parent.parent
 if str(_OMNIVLA_ROOT) not in sys.path:
     sys.path.insert(0, str(_OMNIVLA_ROOT))
 
-from omnivla_training.episode_manifest import load_episode_subset
+from omnivla_training.episode_manifest import FIRST_FILE_PATTERNS, load_episode_subset, read_first_file_episodes
 
 
 def _load_processor_or_fallback(vla_path):
@@ -138,7 +138,8 @@ def main():
     if src_dir is None:
         from huggingface_hub import snapshot_download
 
-        src_dir = Path(snapshot_download(repo_id, repo_type="dataset", revision=revision))
+        patterns = FIRST_FILE_PATTERNS if dataset_cfg.get("first_file_only") else None
+        src_dir = Path(snapshot_download(repo_id, repo_type="dataset", revision=revision, allow_patterns=patterns))
 
     if not src_dir.is_dir():
         print(f"Error: directory does not exist: {src_dir}")
@@ -152,6 +153,8 @@ def main():
         except Exception as exc:
             print(f"Error: {exc}")
             return 1
+    elif dataset_cfg.get("first_file_only"):
+        selected_episodes = read_first_file_episodes(src_dir)
 
     print("Loading processor (or fallback tokenizer+transform)...")
     from prismatic.vla.datasets import KiwiBotDatasetComplete

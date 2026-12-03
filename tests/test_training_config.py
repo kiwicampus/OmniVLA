@@ -26,9 +26,10 @@ class TrainingConfigTests(unittest.TestCase):
         self.assertIn("logging", cfg)
         self.assertEqual(cfg["model"]["vla_path"], "NHirose/omnivla-original")
         self.assertTrue(cfg["model"]["use_lora"])
-        self.assertEqual(cfg["dataset"]["repo_id"], "robotcom/single_waypoints")
+        self.assertEqual(cfg["dataset"]["repo_id"], "robotcom/R-KNav_dataset")
+        self.assertTrue(cfg["dataset"]["first_file_only"])
         self.assertIsNone(cfg["dataset"]["episodes_file"])
-        self.assertEqual(cfg["dataset"]["action_key"], "observation.state")
+        self.assertEqual(cfg["dataset"]["action_key"], "action")
         self.assertEqual(cfg["dataset"]["context_size"], 0)
 
     def test_episode_range_round_trip(self):
