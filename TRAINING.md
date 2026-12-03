@@ -1,14 +1,13 @@
 # OmniVLA Training
 
-This is the only supported training path in this repo. Local runs and Vertex AI use the same trainer and the same YAML:
+This fork's training path fine-tunes OmniVLA on one LeRobot dataset:
 
 - `vla-scripts/train_omnivla.py`: runs the fine-tuning.
 - `config_nav/train_omnivla.yaml`: defines dataset, model, optimization, checkpoints and logging.
 - `scripts/omnivla_training.sh`: the single local helper, with subcommands `setup`, `check`, `doctor`, `inspect`, `smoke` and `train`.
 - `vla-scripts/inspect_training_dataset.py`: builds the dataset from the same YAML and prints one sample.
-- `omnivla_training/vertex/submit_training_job.py`: uploads the YAML and launches the same trainer inside the Vertex container.
 
-The upstream scripts `vla-scripts/train_omnivla_dataset.py`, `vla-scripts/train_omnivla_single_dataset.py` and the MBRA/multi-dataset configs are removed, so there is only one way to train.
+Upstream's multi-dataset trainer `vla-scripts/train_omnivla_dataset.py` and its MBRA configs are kept unchanged; this guide does not cover them.
 
 ## Quick setup
 
@@ -98,65 +97,6 @@ bash scripts/omnivla_training.sh smoke
 bash scripts/omnivla_training.sh train
 ```
 
-## Vertex path in 6 steps
-
-1. Create an environment used only to submit jobs:
-
-```bash
-conda create -n omnivla-vertex-submit python=3.10 -y
-conda activate omnivla-vertex-submit
-pip install -r omnivla_training/requirements_vertex_submit.txt
-```
-
-2. Authenticate with Google Cloud:
-
-```bash
-gcloud auth login
-gcloud auth application-default login
-gcloud config set project <GCP_PROJECT_ID>
-```
-
-3. Set the project, buckets and image:
-
-```bash
-export VERTEX_PROJECT_ID=<GCP_PROJECT_ID>
-export VERTEX_OMNIVLA_IMAGE_URI=gcr.io/$VERTEX_PROJECT_ID/omnivla-training:latest
-export VERTEX_OMNIVLA_STAGING_BUCKET=gs://<STAGING_BUCKET>/omnivla
-export VERTEX_OMNIVLA_TRAIN_BUCKET=gs://<TRAINING_BUCKET>/omnivla
-```
-
-4. Build the image:
-
-```bash
-gcloud builds submit \
-  --config omnivla_training/cloudbuild.yaml \
-  --substitutions=_IMAGE_URI=$VERTEX_OMNIVLA_IMAGE_URI \
-  .
-```
-
-5. Launch a smoke test:
-
-```bash
-python omnivla_training/vertex/submit_training_job.py \
-  --config-path config_nav/train_omnivla.yaml \
-  --smoke-test \
-  --sync
-```
-
-6. Launch the full run:
-
-```bash
-python omnivla_training/vertex/submit_training_job.py \
-  --config-path config_nav/train_omnivla.yaml \
-  --steps 12000 \
-  --batch-size 1 \
-  --grad-accumulation-steps 8 \
-  --save-freq 500
-```
-
-Do not put secrets in files. For Hugging Face or W&B, use environment variables
-(`HF_TOKEN`, `WANDB_API_KEY`) or Secret Manager.
-
 ## Repo hygiene
 
 By default the repo ignores:
@@ -164,9 +104,6 @@ By default the repo ignores:
 - `.env`, `.env.*`, `.claude/`, `*.pem`, `*.key`, `*.p12` keys
 - `runs/`, `checkpoints/`, `wandb/`, `lerobot_models/`
 - local datasets, caches and generated manifests in `config_nav/episode_manifests/*.yaml`
-
-The Vertex files contain no real project IDs, buckets or secret names. The submitter
-requires you to set them through environment variables before launching a job.
 
 ## What gets trained
 
@@ -209,7 +146,7 @@ It does not read ACT/LeRobot configs with sections such as `policy`, `job`, `opt
 
 The remaining YAMLs serve other purposes:
 
-- `omnivla_training/cloudbuild.yaml`: builds the Vertex container.
+- `config_nav/mbra_and_dataset_config.yaml`, `config_nav/mbra_config.yaml`: upstream's multi-dataset trainer `vla-scripts/train_omnivla_dataset.py`.
 - `prismatic/vla/datasets/data_config.yaml`: config inherited from the Prismatic/RLDS package; not part of the canonical training path.
 
 Manifests from past runs are not versioned. If a new dataset needs to filter out
@@ -504,134 +441,6 @@ class InferenceConfig:
 
 With `base_model_path = None`, inference looks up the base model in `resolved_config.yaml`, then in `lora_adapter/adapter_config.json`.
 
-## Vertex AI
-
-Vertex AI does not use a separate trainer. The submitter only prepares the job, and the wrapper runs:
-
-```bash
-python -m torch.distributed.run --standalone --nnodes 1 --nproc-per-node N \
-  /app/vla-scripts/train_omnivla.py \
-  --config /tmp/omnivla_output/runtime_config.yaml
-```
-
-### Submit environment
-
-Use a separate environment to submit jobs; CUDA is not needed here:
-
-```bash
-conda create -n omnivla-vertex-submit python=3.10 -y
-conda activate omnivla-vertex-submit
-pip install -r omnivla_training/requirements_vertex_submit.txt
-
-gcloud auth login
-gcloud auth application-default login
-gcloud config set project <GCP_PROJECT_ID>
-```
-
-### Required variables
-
-The repo ships no real project IDs, buckets or secret names. Set everything
-through environment variables:
-
-```bash
-export VERTEX_PROJECT_ID=<GCP_PROJECT_ID>
-export VERTEX_REGION=us-central1
-export VERTEX_OMNIVLA_IMAGE_URI=gcr.io/$VERTEX_PROJECT_ID/omnivla-training:latest
-export VERTEX_OMNIVLA_STAGING_BUCKET=gs://<STAGING_BUCKET>/omnivla
-export VERTEX_OMNIVLA_TRAIN_BUCKET=gs://<TRAINING_BUCKET>/omnivla
-export VERTEX_OMNIVLA_MACHINE_TYPE=a2-highgpu-1g
-export VERTEX_OMNIVLA_ACCELERATOR_TYPE=NVIDIA_TESLA_A100
-export VERTEX_OMNIVLA_ACCELERATOR_COUNT=1
-export VERTEX_OMNIVLA_BOOT_DISK_SIZE_GB=500
-```
-
-`submit_training_job.py` fails early if any of these required variables is
-missing:
-
-- `VERTEX_PROJECT_ID`
-- `VERTEX_OMNIVLA_IMAGE_URI`
-- `VERTEX_OMNIVLA_STAGING_BUCKET`
-- `VERTEX_OMNIVLA_TRAIN_BUCKET`
-
-### Tokens and secrets
-
-Do not store tokens in the repo. For private datasets or models, use one of two
-options:
-
-```bash
-export HF_TOKEN=...
-export WANDB_API_KEY=...
-```
-
-or store the values in Secret Manager and pass only their names:
-
-```bash
-export VERTEX_HF_TOKEN_SECRET=<secret-name>
-export VERTEX_HF_TOKEN_SECRET_VERSION=latest
-export VERTEX_WANDB_SECRET=<secret-name>
-export VERTEX_WANDB_SECRET_VERSION=latest
-```
-
-If you do not use W&B, leave `logging.wandb.enable: false` in the YAML.
-
-For `us-east4`, use A100 80GB:
-
-```bash
-export VERTEX_REGION=us-east4
-export VERTEX_OMNIVLA_MACHINE_TYPE=a2-ultragpu-1g
-export VERTEX_OMNIVLA_ACCELERATOR_TYPE=NVIDIA_A100_80GB
-export VERTEX_OMNIVLA_ACCELERATOR_COUNT=1
-```
-
-### Build the image
-
-```bash
-gcloud builds submit --config omnivla_training/cloudbuild.yaml .
-```
-
-The image uses PyTorch 2.7.0 + CUDA 12.8 by default. If your project needs another
-version, pass it to the build:
-
-```bash
-gcloud builds submit \
-  --config omnivla_training/cloudbuild.yaml \
-  --substitutions=_IMAGE_URI=$VERTEX_OMNIVLA_IMAGE_URI,_TORCH_VERSION=2.7.0,_TORCHVISION_VERSION=0.22.0,_TORCHAUDIO_VERSION=2.7.0,_TORCH_INDEX_URL=https://download.pytorch.org/whl/cu128 \
-  .
-```
-
-### Vertex smoke test
-
-```bash
-python omnivla_training/vertex/submit_training_job.py \
-  --config-path config_nav/train_omnivla.yaml \
-  --smoke-test \
-  --sync
-```
-
-### Full Vertex run
-
-```bash
-python omnivla_training/vertex/submit_training_job.py \
-  --config-path config_nav/train_omnivla.yaml \
-  --steps 12000 \
-  --batch-size 1 \
-  --grad-accumulation-steps 8 \
-  --save-freq 500
-```
-
-The wrapper downloads datasets and models from `gs://` if you pass them as overrides, writes outputs to local disk and periodically syncs them to `VERTEX_OMNIVLA_TRAIN_BUCKET`.
-
-### Vertex checklist
-
-Before launching a long run:
-
-1. `bash scripts/omnivla_training.sh check`
-2. Edit `config_nav/train_omnivla.yaml`.
-3. Set the `VERTEX_*` variables.
-4. Build the image with `gcloud builds submit`.
-5. Launch `--smoke-test --sync` first.
-6. Launch the full run once the smoke test passes.
-
 ## Switching datasets
 
 To train on another dataset, change only the YAML:
@@ -672,7 +481,7 @@ For a full run set `first_file_only: false`, or download the dataset once and po
 
 R-KNav stores `[linear, angular]` velocity commands in `action`, so `action_key: action`. Datasets that keep GPS targets in `action` and robot twist in `observation.state` need `action_key: observation.state`; the trainer integrates these velocities into the OmniVLA waypoint chunk.
 
-Note: OmniVLA is a 7B model. Expect to need a large GPU such as an A100, or Vertex.
+Note: OmniVLA is a 7B model. Expect to need a large GPU such as an A100.
 
 ## Key settings
 
@@ -697,7 +506,7 @@ pip install --no-deps lerobot==0.4.3
 
 `CUDA is required for OmniVLA training`
 
-The trainer has no CPU mode. Use a local GPU or Vertex.
+The trainer has no CPU mode.
 
 Video decoding or timestamp tolerance errors
 

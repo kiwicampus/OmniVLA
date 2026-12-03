@@ -160,9 +160,7 @@ cmd_check() {
     vla-scripts/doctor_training_env.py \
     vla-scripts/inspect_training_dataset.py \
     omnivla_training/episode_manifest.py \
-    omnivla_training/training_scripts/curate_episodes.py \
-    omnivla_training/training_scripts/vertex_train_omnivla_wrapper.py \
-    omnivla_training/vertex/submit_training_job.py
+    omnivla_training/training_scripts/curate_episodes.py
 
   if command -v git >/dev/null 2>&1 && git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
     echo "[check] Whitespace check"

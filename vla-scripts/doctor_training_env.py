@@ -29,18 +29,11 @@ TRAINING_IMPORTS = (
     "lerobot",
     "yaml",
 )
-VERTEX_IMPORTS = (
-    "google.cloud.aiplatform",
-    "google.cloud.storage",
-    "google.cloud.secretmanager",
-    "typer",
-)
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Validate OmniVLA training environment and config.")
     parser.add_argument("--config", type=Path, default=Path("config_nav/train_omnivla.yaml"))
-    parser.add_argument("--check-vertex", action="store_true", help="Also check Vertex submit dependencies.")
     parser.add_argument(
         "--min-vram-gb",
         type=float,
@@ -145,7 +138,7 @@ def validate_config(config_path: Path, failures: list[str]) -> dict[str, Any]:
     return payload
 
 
-def validate_packages(check_vertex: bool, min_vram_gb: float, failures: list[str]) -> None:
+def validate_packages(min_vram_gb: float, failures: list[str]) -> None:
     for module_name in TRAINING_IMPORTS:
         ok, detail = import_status(module_name)
         check(ok, f"Import {module_name} {detail}".strip(), f"Cannot import {module_name}: {detail}", failures)
@@ -194,11 +187,6 @@ def validate_packages(check_vertex: bool, min_vram_gb: float, failures: list[str
                 print(f"[FAIL] {msg}")
                 failures.append(msg)
 
-    if check_vertex:
-        for module_name in VERTEX_IMPORTS:
-            ok, detail = import_status(module_name)
-            check(ok, f"Import {module_name} {detail}".strip(), f"Cannot import {module_name}: {detail}", failures)
-
 
 def main() -> int:
     args = parse_args()
@@ -207,7 +195,7 @@ def main() -> int:
     print(f"[INFO] python={sys.version.split()[0]} executable={sys.executable}")
     validate_config(args.config, failures)
     if not args.static_only:
-        validate_packages(args.check_vertex, args.min_vram_gb, failures)
+        validate_packages(args.min_vram_gb, failures)
 
     if failures:
         print("\nEnvironment is NOT ready:")

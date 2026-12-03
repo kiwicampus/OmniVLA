@@ -5,9 +5,6 @@
 #
 #   bash scripts/omnivla_training.sh train
 #
-# It is also the YAML uploaded by the Vertex submitter. Vertex may override some
-# values from CLI flags, but it still launches the same trainer.
-#
 # Important distinction:
 # - This is NOT an ACT / LeRobot policy config.
 # - Fields such as policy.type, chunk_size, vision_backbone, job.output_dir,
@@ -112,7 +109,7 @@ dataset:
   split_seed: 7
 
   # PyTorch DataLoader workers. Lower this if RAM or video decoding is unstable.
-  # Typical local values: 0, 2, 4. Vertex/A100 boxes can use 8+ if stable.
+  # Typical local values: 0, 2, 4. Large machines can use 8+ if stable.
   num_workers: 4
 
   # Number of previous frames packed into auxiliary cur_image tensors.
@@ -271,8 +268,7 @@ training:
 # - tokenizer / processor files
 # -----------------------------------------------------------------------------
 checkpoint:
-  # Local output root. Vertex rewrites this to /tmp/omnivla_output inside the
-  # container and syncs to GCS through the wrapper.
+  # Local output root.
   run_root_dir: runs/omnivla_train
 
   # Save every N optimizer steps.
@@ -299,7 +295,6 @@ logging:
 
   wandb:
     # Set true only when WANDB_API_KEY is configured.
-    # Vertex wrapper disables W&B automatically if WANDB_API_KEY is unavailable.
     enable: false
     entity: null
     project: omnivla-training
@@ -390,17 +385,3 @@ logging:
 #   use_lora: true
 #   lora_rank: 32
 #   lora_dropout: 0.0
-
-# -----------------------------------------------------------------------------
-# Vertex CLI overrides
-# -----------------------------------------------------------------------------
-# The YAML stays the same, but you can override some values at submit time:
-#
-# python omnivla_training/vertex/submit_training_job.py \
-#   --config-path config_nav/train_omnivla.yaml \
-#   --dataset-repo-id robotcom/R-KNav_dataset \
-#   --model-path NHirose/omnivla-original \
-#   --steps 1000 \
-#   --batch-size 1 \
-#   --grad-accumulation-steps 8 \
-#   --save-freq 250

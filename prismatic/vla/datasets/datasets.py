@@ -592,26 +592,6 @@ class KiwiBotDatasetComplete(Dataset):
         obj_pose_norm = goal_pose[0:2].copy()
         return goal_pose, obj_pose_norm
 
-    def _load_episode_steps(self, episode_index: int) -> List[Dict[str, Any]]:
-        """Load one episode and return list of parsed steps, ordered by frame_index."""
-        total_frames = self._episode_lengths.get(episode_index, 0)
-        print(f"[KiwiBot] Loading episode {episode_index} ({total_frames} frames, decoding video per frame)...", flush=True)
-        ds = self._build_lerobot_dataset(episode_index)
-        steps_with_idx = []
-        for i, data_item in enumerate(ds):
-            if (i + 1) % 100 == 0 or i == 0:
-                print(f"[KiwiBot]   episode {episode_index}: frame {i + 1}/{total_frames}", flush=True)
-            ep = data_item.get("episode_index", episode_index)
-            ep_id = int(ep.item() if hasattr(ep, "item") else ep)
-            if ep_id != episode_index:
-                continue
-            fi = data_item.get("frame_index", len(steps_with_idx))
-            frame_index = int(fi.item() if hasattr(fi, "item") else fi)
-            obs, action, lang = _parse_lerobot_step(data_item, action_key=self.action_key)
-            steps_with_idx.append((frame_index, {"observation": obs, "action": action, "language_instruction": lang}))
-        steps_with_idx.sort(key=lambda x: x[0])
-        return [s for _, s in steps_with_idx]
-
     def _goal_idx(self, episode_index: int, frame_idx: int) -> int:
         """Goal frame: the episode's last frame, or a fixed pseudo-random distance ahead of frame_idx."""
         last_idx = self._episode_lengths[episode_index] - 1

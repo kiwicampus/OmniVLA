@@ -1,1 +1,1 @@
-"""OmniVLA-native local and Vertex training utilities."""
+"""OmniVLA-native training utilities."""
