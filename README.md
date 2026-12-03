@@ -10,6 +10,8 @@
 
 IEEE International Conference on Robotics and Automation (ICRA) 2026
 
+> **About this fork.** This is Robot.com's fork of [NHirose/OmniVLA](https://github.com/NHirose/OmniVLA). It adds a single GPU recipe to fine-tune OmniVLA on any LeRobot navigation dataset, used to fine-tune on [R-KNav](https://huggingface.co/datasets/robotcom/R-KNav_dataset), plus offline evaluation tools. See [Fine-tuning on LeRobot navigation data](#fine-tuning-on-lerobot-navigation-data-this-fork). `vla-scripts/train_omnivla.py` is replaced by this fork's trainer; upstream's multi-dataset training (GNM, LeLaN, Frodobots, BDD, CAST) is kept unchanged.
+
 ### Installation
 Please set up a conda environment (see instructions in [SETUP.md](SETUP.md)).
 
@@ -24,7 +26,7 @@ Please set up a conda environment (see instructions in [SETUP.md](SETUP.md)).
     ```
     python inference/run_omnivla.py
     ```
-3. Change the goal modality: by default, our code generates actions based on the language prompt. To use a different modality, you can modify the settings around line 560. 
+3. Change the goal modality: by default, our code generates actions based on the language prompt. To use a different modality, change the `lan_prompt`, `pose_goal`, `image_goal` and `satellite` flags near the end of the file.
     
 4. Run OmniVLA to control the real robot. Modify "run_omnivla.py" to update the robot’s state (camera image, GPS signal) and adjust the goal information accordingly. Then, feed the generated velocity commands to your robot.
 
@@ -43,37 +45,71 @@ Please set up a conda environment (see instructions in [SETUP.md](SETUP.md)).
     
 4. Run OmniVLA to control the real robot. Modify "run_omnivla_edge.py" to update the robot’s state (camera image, GPS signal) and adjust the goal information accordingly. Then, feed the generated velocity commands to your robot.
 
-### Training
-We provide the training code along with a sample dataloader to help you quickly understand the required data loading structure. Since preparing the full training dataset is resource-intensive, we include this simplified code base for convenience.
+### Fine-tuning on LeRobot navigation data (this fork)
+The full guide is [TRAINING.md](TRAINING.md). The default config trains on R-KNav, which is gated: request access on its [Hugging Face page](https://huggingface.co/datasets/robotcom/R-KNav_dataset), then run `hf auth login`. The short path, on one GPU:
+```bash 
+bash scripts/omnivla_training.sh setup      # conda env
+conda activate omnivla
+# edit config_nav/train_omnivla.yaml: dataset.root or dataset.repo_id, dataset.action_key
+bash scripts/omnivla_training.sh doctor     # check the machine
+bash scripts/omnivla_training.sh inspect    # load and print one real sample
+bash scripts/omnivla_training.sh smoke      # one training step
+bash scripts/omnivla_training.sh train
+```
 
-1. Downloading MBRA project code base:
-    ```
-    cd ..
-    git clone https://github.com/NHirose/Learning-to-Drive-Anywhere-with-MBRA.git
-    ```
-2. Downloading MBRA model:
-    ```
-    cd OmniVLA_internal
-    git clone https://huggingface.co/NHirose/MBRA/
-    ```
-3. You can set the training or debugging mode at line 10 in vla-scripts/train_omnivla.py. Note that even in debugging mode, the code requires at least 20 GB of GPU memory (we use an NVIDIA RTX 4090).
+What this fork adds on top of upstream:
+- **LeRobot dataset loader** (`KiwiBotDatasetComplete` in `prismatic/vla/datasets/datasets.py`): reads LeRobot v3 datasets with a front camera, GPS and velocity commands; turns velocity chunks into waypoints and skips undecodable video.
+- **Heading and goal inputs** (`omnivla_training/gps_course.py`): heading from the GPS track (`gps_heading`) or a recorded odometry yaw (`odom_heading`), and a GPS goal a few seconds ahead (`goal_ahead`) instead of the episode's last frame.
+- **Sampling** (`omnivla_training/turn_sampling.py`): oversample turns and U-turns, use the next stop as the goal (`goal_stop`), and weight the sideways loss.
+- **Per-frame text labels** (`omnivla_training/text_relabel.py`) built from the turn ahead of each frame.
+- **Paper style modality mix** (`omnivla_training/modality_mix.py`) and **held-out episodes** (`omnivla_training/episode_manifest.py`).
+- **Trainer**: one YAML config, checkpoint resume, gradient checkpointing, action and pose heads seeded from the pretrained model, LoRA checkpoint loading at inference.
+- **Offline evaluation** (`omnivla_training/offline_eval.py`) against dataset ground truth, below.
 
-4. You can configure visualization at line 11 in vla-scripts/train_omnivla.py. During training, it should be set to False.
-    
-5. Training our policy from OpenVLA checkpoints (Please fill X):
-    ```
-    torchrun --standalone --nnodes 1 --nproc-per-node X vla-scripts/train_omnivla.py  --vla_path openvla/openvla-7b --dataset_name omnivla --num_images_in_input 2 --batch_size X --wandb_entity "X" --wandb_project "omnivla"
-    ```
-6. Finetuning our OmniVLA (Please fill X):
-    ```
-    torchrun --standalone --nnodes 1 --nproc-per-node X vla-scripts/train_omnivla.py  --vla_path ./omnivla-original --dataset_name omnivla --num_images_in_input 2 --batch_size X --wandb_entity "X" --wandb_project "omnivla"
-    ````
-7. Memo finetuning our OmniVLA on our large navigation dataset:
-    ```
-    conda activate omnivla_2
-    cd /media/noriaki/Noriaki_Data/OmniVLA
-    torchrun --standalone --nnodes 1 --nproc-per-node 1 vla-scripts/train_omnivla_dataset.py  --vla_path ./omnivla-original --dataset_name omnivla --wandb_entity "noriaki-hirose"   --wandb_project "omnivla"
-    ```
+**Lesson learned.** With the robot heading fixed at 0 and the goal at the last frame of a long episode, the GPS goal carries no left or right information; the fine-tuned model drove straight and could not learn turns. A real heading and a goal 3 to 15 s ahead (`goal_ahead: [30, 150]` at 10 Hz) fixed it. Run `offline_eval.py goal-check` on a new dataset before training to confirm its goals predict the turns.
+
+**R-KNav recipe.** Our final model used these settings on top of `config_nav/train_omnivla.yaml` (batch 1, 8 accumulation steps, LoRA, about 8 h on one GPU):
+```yaml
+dataset:
+  repo_id: robotcom/R-KNav_dataset
+  first_file_only: false      # the default config trains on the first file only
+  action_key: action
+  context_size: 5
+  action_spacing: 3            # 8 waypoints over 2.4 s at 10 Hz, as in the OmniVLA paper
+  goal_ahead_frames: [30, 150]
+  gps_heading: true
+  goal_stop: true
+  text_relabel: 0.5
+  modality_mix: true
+  holdout_file: holdout.json   # from offline_eval.py holdout
+  num_workers: 10
+model:
+  init_from: ./omnivla-original  # seed LoRA and heads from the released checkpoint
+  init_step: 120000
+  enable_gradient_checkpointing: true
+training:
+  max_steps: 3000
+  turn_oversample: 5
+  uturn_oversample: 5
+  action_dim_weights: [1.0, 4.0, 1.0, 4.0]  # x, y, cos, sin: weight the sideways terms
+```
+
+### Offline evaluation
+`omnivla_training/offline_eval.py` scores a checkpoint on dataset frames and checks the dataset itself:
+```bash
+# CPU: do the goal inputs predict the turns? do text labels match the turns?
+python omnivla_training/offline_eval.py goal-check --dataset-root <dataset> --num-episodes 300
+python omnivla_training/offline_eval.py text-check --dataset-root <dataset> --min-deg 90
+
+# CPU: hold out whole areas (500 m grid cells) for evaluation; pass the file to training and eval
+python omnivla_training/offline_eval.py holdout --dataset-root <dataset> --cell-m 500 --output holdout.json
+
+# GPU: score a checkpoint on held-out frames in every goal modality
+python omnivla_training/offline_eval.py eval --checkpoint-dir <checkpoint> --dataset-root <dataset> \
+  --episodes-file holdout.json --num-samples 100 --seed 0 --turning-share 0.5 --turn-rate 0.3 \
+  --modes as_trained pose image pose_image language language_pose --text-swap --output result.json
+```
+It reports L1 error against a constant "mean chunk" baseline, turn side agreement, correlations of the final waypoint, goal sensitivity and the effect of swapping left, right and straight instructions. Heading, goal and action spacing default to the checkpoint's saved config; for `omnivla-original` pass `--step 120000 --action-spacing 3`.
 
 ### Training with GNM, LeLaN, Frodobots, BDD and CAST datasets
 We provide training code that supports multiple public datasets. Before following the full training process, please first ensure that you can run the example training with the sample dataloader.

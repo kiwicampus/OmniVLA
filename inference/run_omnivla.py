@@ -16,6 +16,7 @@ from typing import Optional, Tuple, Type, Dict
 from dataclasses import dataclass
 
 import numpy as np
+import yaml
 from PIL import Image
 import torch
 import torch.nn as nn
@@ -38,6 +39,9 @@ from prismatic.models.backbones.llm.prompting import PurePromptBuilder
 from prismatic.training.train_utils import get_current_action_mask, get_next_actions_mask
 from prismatic.vla.constants import ACTION_DIM, NUM_ACTIONS_CHUNK, POSE_DIM, ACTION_PROPRIO_NORMALIZATION_TYPE
 
+from huggingface_hub import snapshot_download
+from safetensors.torch import load_file as load_safetensors
+from peft import PeftModel
 from transformers import AutoConfig, AutoProcessor, AutoModelForVision2Seq, AutoImageProcessor
 
 # ===============================================================
@@ -46,10 +50,10 @@ from transformers import AutoConfig, AutoProcessor, AutoModelForVision2Seq, Auto
 def remove_ddp_in_checkpoint(state_dict: dict) -> dict:
     return {k[7:] if k.startswith("module.") else k: v for k, v in state_dict.items()}
 
-def load_checkpoint(module_name: str, path: str, step: int, device: str = "cpu") -> dict:
-    if not os.path.exists(os.path.join(path, f"{module_name}--{step}_checkpoint.pt")) and module_name == "pose_projector":
+def load_checkpoint(module_name: str, checkpoint_dir: str, step: int, device: str = "cpu") -> dict:
+    if not os.path.exists(os.path.join(checkpoint_dir, f"{module_name}--{step}_checkpoint.pt")) and module_name == "pose_projector":
         module_name = "proprio_projector"
-    checkpoint_path = os.path.join(path, f"{module_name}--{step}_checkpoint.pt")
+    checkpoint_path = os.path.join(checkpoint_dir, f"{module_name}--{step}_checkpoint.pt")
     print(f"Loading checkpoint: {checkpoint_path}")
     state_dict = torch.load(checkpoint_path, map_location=device)
     return remove_ddp_in_checkpoint(state_dict)
@@ -57,6 +61,42 @@ def load_checkpoint(module_name: str, path: str, step: int, device: str = "cpu")
 def count_parameters(module: nn.Module, name: str) -> None:
     num_params = sum(p.numel() for p in module.parameters() if p.requires_grad)
     print(f"# trainable params in {name}: {num_params}")
+
+def hf_cache_path_to_repo_id(path: str) -> Optional[str]:
+    parts = os.path.normpath(path).split(os.sep)
+    model_parts = [part for part in parts if part.startswith("models--")]
+    if not model_parts:
+        return None
+    return model_parts[-1].removeprefix("models--").replace("--", "/")
+
+def resolve_base_model_path(cfg: "InferenceConfig") -> str:
+    if cfg.base_model_path:
+        return cfg.base_model_path
+
+    resolved_config_path = os.path.join(cfg.checkpoint_dir, "resolved_config.yaml")
+    if os.path.exists(resolved_config_path):
+        with open(resolved_config_path, "r", encoding="utf-8") as handle:
+            train_cfg = yaml.safe_load(handle) or {}
+        model_cfg = train_cfg.get("model", {})
+        base_model = model_cfg.get("requested_vla_path") or model_cfg.get("vla_path")
+        if base_model:
+            return base_model
+
+    # A released checkpoint like omnivla-original holds the full model next to its adapter.
+    if os.path.exists(os.path.join(cfg.checkpoint_dir, "config.json")):
+        return cfg.checkpoint_dir
+
+    adapter_config_path = os.path.join(cfg.checkpoint_dir, "lora_adapter", "adapter_config.json")
+    if os.path.exists(adapter_config_path):
+        with open(adapter_config_path, "r", encoding="utf-8") as handle:
+            adapter_cfg = json.load(handle)
+        base_model = adapter_cfg.get("base_model_name_or_path")
+        if base_model:
+            if os.path.exists(base_model):
+                return base_model
+            return hf_cache_path_to_repo_id(base_model) or base_model
+
+    raise ValueError("Set InferenceConfig.base_model_path or use a checkpoint with resolved_config.yaml/adapter_config.json.")
 
 def init_module(
     module_class: Type[nn.Module],
@@ -70,7 +110,7 @@ def init_module(
     count_parameters(module, module_name)
 
     if cfg.resume:
-        state_dict = load_checkpoint(module_name, cfg.vla_path, cfg.resume_step)
+        state_dict = load_checkpoint(module_name, cfg.checkpoint_dir, cfg.resume_step)
         module.load_state_dict(state_dict)
 
     if to_bf16:
@@ -481,26 +521,29 @@ class Inference:
 # ===============================================================
 class InferenceConfig:
     resume: bool = True
-    vla_path: str = "./omnivla-original"
-    resume_step: Optional[int] = 120000    
-    #vla_path: str = "./omnivla-finetuned-cast"    
-    #resume_step: Optional[int] = 210000
+    # Leave as None to read the base model from the checkpoint metadata.
+    base_model_path: Optional[str] = None
+    # A clone of NHirose/omnivla-original, or a --<step>_chkpt folder from vla-scripts/train_omnivla.py.
+    checkpoint_dir: str = "./omnivla-original"
+    resume_step: Optional[int] = 120000
     use_l1_regression: bool = True
     use_diffusion: bool = False
     use_film: bool = False
     num_images_in_input: int = 2
-    use_lora: bool = True
     lora_rank: int = 32
     lora_dropout: float = 0.0
 
 def define_model(cfg: InferenceConfig) -> None:
-    cfg.vla_path = cfg.vla_path.rstrip("/")
-    print(f"Loading OpenVLA Model `{cfg.vla_path}`")
+    cfg.checkpoint_dir = cfg.checkpoint_dir.rstrip("/")
+    base_model_path = resolve_base_model_path(cfg)
+    print(f"Loading base model from `{base_model_path}`")
+    print(f"Loading checkpoint from `{cfg.checkpoint_dir}` (step {cfg.resume_step})")
 
     # GPU setup
     device_id = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
-    torch.cuda.set_device(device_id)
-    torch.cuda.empty_cache()
+    if torch.cuda.is_available():
+        torch.cuda.set_device(device_id)
+        torch.cuda.empty_cache()
 
     print(
         "Detected constants:\n"
@@ -515,15 +558,34 @@ def define_model(cfg: InferenceConfig) -> None:
     AutoImageProcessor.register(OpenVLAConfig, PrismaticImageProcessor)
     AutoProcessor.register(OpenVLAConfig, PrismaticProcessor)
     AutoModelForVision2Seq.register(OpenVLAConfig, OpenVLAForActionPrediction_MMNv1)
-    
-    # Load processor and VLA
-    processor = AutoProcessor.from_pretrained(cfg.vla_path, trust_remote_code=True)
-    vla = AutoModelForVision2Seq.from_pretrained(
-        cfg.vla_path,
-        torch_dtype=torch.bfloat16,
-        low_cpu_mem_usage=True,
-    ).to(device_id) #            trust_remote_code=True,
-    
+
+    # Load processor from the checkpoint dir (it has the saved tokenizer files).
+    # Fall back to base model if the checkpoint dir doesn't have a processor config.
+    processor_path = cfg.checkpoint_dir if os.path.exists(
+        os.path.join(cfg.checkpoint_dir, "processor_config.json")
+    ) else base_model_path
+    processor = AutoProcessor.from_pretrained(processor_path, trust_remote_code=True)
+
+    # Download base model to local cache and load it as our custom class so that
+    # OmniVLA-specific methods (e.g. set_num_images_in_input) are available after
+    # the LoRA merge. Using AutoModelForVision2Seq with trust_remote_code=True would
+    # instantiate the upstream openvla class instead.
+    local_model_path = base_model_path if os.path.exists(base_model_path) else snapshot_download(repo_id=base_model_path)
+    index = json.loads(open(os.path.join(local_model_path, "model.safetensors.index.json")).read())
+    state_dict = {}
+    for filename in sorted(set(index["weight_map"].values())):
+        state_dict.update(load_safetensors(os.path.join(local_model_path, filename)))
+
+    config_openvla = AutoConfig.from_pretrained(local_model_path, trust_remote_code=True)
+    vla = OpenVLAForActionPrediction_MMNv1(config_openvla)
+    vla.load_state_dict(state_dict, strict=False)
+    vla = vla.to(dtype=torch.bfloat16)
+
+    lora_adapter_dir = os.path.join(cfg.checkpoint_dir, "lora_adapter")
+    print(f"Loading LoRA adapter from `{lora_adapter_dir}`")
+    vla = PeftModel.from_pretrained(vla, lora_adapter_dir)
+    vla = vla.merge_and_unload()  # fuse LoRA into base weights for faster inference
+
     vla.vision_backbone.set_num_images_in_input(cfg.num_images_in_input)
     vla.to(dtype=torch.bfloat16, device=device_id)
     
